@@ -1,6 +1,5 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "./index.css";
 import { Toaster } from "sonner";
 import { Provider } from "jotai";
 import { initI18n } from "./locales/locales";
@@ -23,12 +22,13 @@ async function boot() {
 
   const root = ReactDOM.createRoot(document.getElementById("root")!);
   if (import.meta.env.EXGALIDRAW_EXTENSION) {
+    await import("./index.css");
     const { default: Editor } = await import("./features/editor/components/editor");
     root.render(<React.StrictMode><Provider><Editor /><Toaster /></Provider></React.StrictMode>);
     return;
   }
   const { default: Workspace } = await import("./features/workspace/workspace");
-  let codeFont = "ui-monospace, monospace";
+  let codeFont: string | undefined;
   const code = (await getFontConfig())?.code;
   if (code?.type === "custom") {
     try {

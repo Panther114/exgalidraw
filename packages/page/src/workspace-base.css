@@ -1,0 +1,21 @@
+/*
+ * Workspace stylesheet entry. Tailwind's preflight reset is deliberately
+ * omitted: the Excalidraw UI depends on browser defaults (heading weight,
+ * paragraph spacing, separators), and preflight altered its appearance.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./theme-tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  html, body, #root { height: 100%; margin: 0; }
+  html, body { min-width: 300px; }
+  body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  [data-slot="button"] {
+    border: 0 solid; background: none; color: inherit; font: inherit; margin: 0; padding: 0;
+    cursor: pointer;
+  }
+}

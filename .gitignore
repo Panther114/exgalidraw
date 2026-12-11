@@ -41,3 +41,6 @@ packages/bridge/bin/
 # collab-relay dev loop — partyserver/wrangler local state + dev vars
 .wrangler/
 .dev.vars
+
+# Claude Code local files
+.claude/
