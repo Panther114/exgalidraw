@@ -276,7 +276,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
       <div className="workspace-actions">
         <button className="workspace-primary" aria-expanded={gallery} title="Board gallery" onClick={() => {
           showGallery(!gallery);
-          if (!gallery) void run(async () => { await flush(); await refresh(); });
+          if (!gallery) void flush().then(refresh).catch((error) => toast.error(describeError(error)));
         }}><IconGridDots size={17} /><span>Board gallery</span></button>
         <div className="workspace-export">
           <button title="Export" aria-expanded={exportMenu} onClick={() => showExport(!exportMenu)}
@@ -314,7 +314,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
         <header><h2>Board gallery</h2><button className="workspace-icon" aria-label="Close gallery" onClick={() => showGallery(false)}><IconX size={18} /></button></header>
         <label className="gallery-search"><IconSearch size={18} /><input aria-label="Search boards"
           placeholder="Search boards…" value={search}
-          onFocus={() => void run(async () => { await flush(); await refresh(); })}
+          onFocus={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
           onChange={(event) => setSearch(event.target.value)} /></label>
         <div className="gallery-collection">
           <label>Collection<select value={collectionId} onChange={(event) => selectCollection(event.target.value)}>
