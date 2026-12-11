@@ -217,6 +217,24 @@ export async function updateDrawing(id: string, updates: Partial<Drawing>): Prom
   await tx.done;
 }
 
+/** Stores a board preview without changing its edit time or revision. */
+export async function setThumbnail(id: string, thumbnail: string): Promise<void> {
+  const db = await initDB();
+  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
+  const existing = await tx.store.get(id);
+  if (existing && existing.thumbnail !== thumbnail) await tx.store.put({ ...existing, thumbnail });
+  await tx.done;
+}
+
+/** Renames a board without changing its edit time or revision. */
+export async function renameDrawing(id: string, name: string): Promise<void> {
+  const db = await initDB();
+  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
+  const existing = await tx.store.get(id);
+  if (existing) await tx.store.put({ ...existing, name });
+  await tx.done;
+}
+
 export async function deleteDrawing(id: string): Promise<void> {
   const db = await initDB();
   const tx = db.transaction(DRAWINGS_STORE, "readwrite");

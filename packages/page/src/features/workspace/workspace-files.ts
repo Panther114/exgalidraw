@@ -21,13 +21,43 @@ export function newCanvas(name = "Untitled canvas", snapshot?: ReturnType<typeof
   };
 }
 
+/*
+ * Serialization cache. Excalidraw bumps `version`/`versionNonce` whenever an
+ * element changes (including in-place mutation), so a cached JSON string is
+ * reused until either value moves. Binary files are immutable per object.
+ * Autosave on large scenes therefore re-serializes only the changed elements.
+ */
+const elementCache = new WeakMap<object, { version: number; nonce: number; json: string }>();
+const fileCache = new WeakMap<object, string>();
+
+function elementJson(element: ExcalidrawElement) {
+  const cached = elementCache.get(element);
+  if (cached && cached.version === element.version && cached.nonce === element.versionNonce) return cached.json;
+  const json = JSON.stringify(element);
+  elementCache.set(element, { version: element.version, nonce: element.versionNonce, json });
+  return json;
+}
+
+function fileJson(file: BinaryFiles[string]) {
+  let json = fileCache.get(file);
+  if (json === undefined) {
+    json = JSON.stringify(file);
+    fileCache.set(file, json);
+  }
+  return json;
+}
+
 export function canvasContent(elements: readonly ExcalidrawElement[], state: Partial<AppState>, files: BinaryFiles) {
-  const live = elements.filter((element) => !element.isDeleted);
-  const usedFiles: BinaryFiles = {};
+  const parts: string[] = [];
+  const fileParts: string[] = [];
+  const seenFiles = new Set<string>();
   const search: string[] = [];
-  for (const element of live) {
-    if (element.type === "image" && element.fileId && files[element.fileId]) {
-      usedFiles[element.fileId] = files[element.fileId];
+  for (const element of elements) {
+    if (element.isDeleted) continue;
+    parts.push(elementJson(element));
+    if (element.type === "image" && element.fileId && files[element.fileId] && !seenFiles.has(element.fileId)) {
+      seenFiles.add(element.fileId);
+      fileParts.push(`${JSON.stringify(element.fileId)}:${fileJson(files[element.fileId])}`);
     }
     if (element.type === "text") search.push(element.originalText ?? element.text);
     const code = getCode(element);
@@ -39,15 +69,35 @@ export function canvasContent(elements: readonly ExcalidrawElement[], state: Par
     currentItemFontFamily, currentItemFontSize, currentItemStrokeStyle, currentItemRoughness,
   } = state;
   return {
-    elements: JSON.stringify(live),
+    elements: `[${parts.join(",")}]`,
     appState: JSON.stringify({
       scrollX, scrollY, zoom, viewBackgroundColor, gridSize, gridStep, gridModeEnabled,
       currentItemStrokeColor, currentItemBackgroundColor, currentItemStrokeWidthKey,
       currentItemFontFamily, currentItemFontSize, currentItemStrokeStyle, currentItemRoughness,
     }),
-    files: JSON.stringify(usedFiles),
+    files: `{${fileParts.join(",")}}`,
     searchText: search.join("\n"),
   };
+}
+
+const THUMBNAIL_ELEMENT_LIMIT = 5000;
+
+/** Renders a small WebP preview of the scene for the board list. */
+export async function canvasThumbnail(api: ExcalidrawImperativeAPI): Promise<string | undefined> {
+  const elements = api.getSceneElements();
+  if (!elements.length) return "";
+  if (elements.length > THUMBNAIL_ELEMENT_LIMIT) return undefined;
+  const canvas = await exportToCanvas({
+    elements,
+    appState: { ...api.getAppState(), exportBackground: true, exportWithDarkMode: false },
+    files: api.getFiles(),
+    exportPadding: 16,
+    getDimensions: (width: number, height: number) => {
+      const scale = Math.min(2 * 96 / width, 2 * 64 / height, 2);
+      return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), scale };
+    },
+  });
+  return canvas.toDataURL("image/webp", .8);
 }
 
 export async function importCanvasFile(file: File) {

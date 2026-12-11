@@ -5,6 +5,8 @@ import { writeCanvas, type Drawing } from "../editor/utils/indexdb";
 import { canvasContent } from "./workspace-files";
 
 type Snapshot = [readonly ExcalidrawElement[], Partial<AppState>, BinaryFiles];
+const IDLE_DELAY = 450;
+const MAX_DELAY = 2500;
 export type SaveStatus = "Saved" | "Saving…" | "Save failed" | "Newer version exists";
 
 export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => void) {
@@ -58,13 +60,23 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => vo
     return success && (latest.current ? flush() : true);
   }, [drawing.id, onSaved]);
 
+  /*
+   * Saves wait for a short pause in editing (a drag or a burst of typing
+   * produces a change on every frame) but never longer than MAX_DELAY, so
+   * serialization and the IndexedDB write stay off the interaction path.
+   */
+  const firstQueued = useRef(0);
   const queue = useCallback((...snapshot: Snapshot) => {
     latest.current = snapshot;
-    if (blocked.current || timer.current) return;
+    if (blocked.current) return;
+    const now = performance.now();
+    if (!timer.current) firstQueued.current = now;
+    clearTimeout(timer.current);
+    const delay = Math.max(0, Math.min(IDLE_DELAY, firstQueued.current + MAX_DELAY - now));
     timer.current = setTimeout(() => {
       timer.current = undefined;
       void flush();
-    }, 220);
+    }, delay);
   }, [flush]);
 
   useEffect(() => {
