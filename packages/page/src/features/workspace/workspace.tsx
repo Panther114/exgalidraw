@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Provider } from "jotai";
 import { toast } from "sonner";
 import { clearFontSlot, getFontConfig, updateFontSlot, type FontConfig } from "excali-shared";
+import { loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/excalidraw";
+import type { LibraryItems } from "@excalidraw/excalidraw/types";
 import {
   IconChevronDown, IconFile, IconFolder, IconGridDots, IconPlus, IconSearch,
   IconSettings, IconUpload, IconX,
@@ -16,6 +18,7 @@ import {
   getDrawings, saveDrawing, updateDrawing,
 } from "../editor/utils/indexdb";
 import { exportBackup, exportCanvas, importBackup, importCanvasFile, newCanvas } from "./workspace-files";
+import { getLocalStorage, KeyForLibraryItems, setLocalStorage } from "../editor/utils/local";
 
 const TABS_KEY = "exgalidraw-tabs-v1";
 const EMPTY_FONTS: FontConfig = { handwriting: null, normal: null, code: null };
@@ -240,7 +243,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
 
   return <main className="exgalidraw-workspace">
     <header className="workspace-bar">
-      <div className="workspace-brand"><span aria-hidden className="workspace-logo">X</span><span>Exgalidraw</span></div>
+      <div className="workspace-brand"><img alt="" className="workspace-logo" src={`${import.meta.env.BASE_URL}exgalidraw-icon.png`} /><span>Exgalidraw</span></div>
       <div className="workspace-tabstrip">
         <div className="workspace-tabs" role="tablist" aria-label="Open canvases">
           {tabs.map((id) => {
@@ -349,29 +352,59 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
           </li>)}
         </ul>
         {!filtered.length && <p className="gallery-empty">No matching boards.</p>}
-        <footer><button onClick={() => importInput.current?.click()}><IconFolder size={17} /> Import file</button></footer>
+        <footer><button onClick={() => importInput.current?.click()}><IconFolder size={17} /> Import drawings or libraries</button></footer>
       </aside>}
     </div>
-    <input ref={importInput} type="file" hidden accept=".excalidraw,.zip" onChange={(event) => {
-      const file = event.target.files?.[0];
+    <input ref={importInput} type="file" hidden multiple accept=".excalidraw,.excalidrawlib,.png,.svg,.zip" onChange={(event) => {
+      const files = Array.from(event.target.files ?? []);
       event.target.value = "";
-      if (!file) return;
+      if (!files.length) return;
       void run(async () => {
         if (!(await flush())) return;
-        if (/\.zip$/i.test(file.name)) {
-          await importBackup(file);
-          await refresh();
-          if (active) {
-            setActive(await getCanvas(active.id));
-            setInstance((value) => value + 1);
+        const imported: Drawing[] = [];
+        let library = getLocalStorage<LibraryItems>(KeyForLibraryItems, []);
+        let libraryChanged = false;
+        let restored = false;
+        for (const file of files) {
+          try {
+            const entries = /\.zip$/i.test(file.name) ? await importBackup(file) : [file];
+            if (!entries) {
+              restored = true;
+              library = mergeLibraryItems(getLocalStorage<LibraryItems>(KeyForLibraryItems, []), library);
+              continue;
+            }
+            for (const entry of entries) {
+              try {
+                if (/\.excalidrawlib$/i.test(entry.name)) {
+                  library = mergeLibraryItems(library, await loadLibraryFromBlob(entry));
+                  libraryChanged = true;
+                } else {
+                  const board = await importCanvasFile(entry);
+                  await saveDrawing(board);
+                  imported.push(board);
+                }
+              } catch (error) {
+                toast.error(`${entry.name}: ${describeError(error)}`);
+              }
+            }
+          } catch (error) {
+            toast.error(`${file.name}: ${describeError(error)}`);
           }
+        }
+        if (libraryChanged || restored) setLocalStorage(KeyForLibraryItems, library);
+        await refresh();
+        if (imported.length) {
+          setTabs((old) => [...old, ...imported.map((board) => board.id)]);
+          setActive(imported.at(-1));
+        } else if (active && restored) {
+          setActive(await getCanvas(active.id));
+          setInstance((value) => value + 1);
+        } else if (libraryChanged) {
+          await canvas.current?.api()?.updateLibrary({ libraryItems: library });
+        }
+        if (libraryChanged) toast.success("Excalidraw library imported.");
+        if (restored) {
           toast.success("Workspace imported. Reload to apply any restored fonts.");
-        } else {
-          const board = await importCanvasFile(file);
-          await saveDrawing(board);
-          await refresh();
-          setTabs((old) => [...old, board.id]);
-          setActive(board);
         }
       });
     }} />

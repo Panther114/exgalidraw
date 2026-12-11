@@ -7,10 +7,14 @@ The public app is hosted on [GitHub Pages](https://panther114.github.io/exgalidr
 ## Using the workspace
 
 - Open or create drawings in the tab strip. Drag tabs to reorder them and use `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between them. Use `Control+Option` or `Command+Option` on macOS.
-- Right-click an unbound text box and choose **Convert to code block**. Choose a language and theme, then save. Double-click the block to edit it. The block stores editable source with its rendered preview. Hold Shift when right-clicking to reach the editor’s regular context menu.
+- Right-click a standalone text box and choose **Convert to code block** from the normal context menu. Choose a language and theme, then save. Double-click the block to edit it. The block stores editable source with its rendered preview.
 - Select a shape, line, arrow, or freehand stroke to enter an exact stroke width. Upload custom handwriting, regular, or code fonts from **Settings** and reload to apply them.
 - Create frames to make slides, click **Edit Slides** to arrange them, and click **Present** to navigate with the arrow keys. **Export** offers PNG, SVG, PDF, a compatible Excalidraw drawing, and a workspace backup.
 - Use the workspace ZIP to move editable code, font files, and other workspace data between browsers. Standard `.excalidraw` export writes code blocks as plain text so the drawings can open in upstream Excalidraw.
+
+## Migrate from Excalidraw
+
+In Excalidraw, save your drawings as `.excalidraw` files and export any shape libraries as `.excalidrawlib` files. In Exgalidraw, open **Board gallery → Import drawings or libraries** and select the files together. Each drawing opens as a separate canvas, including its attached images, and shape libraries merge into your current library. You can also import a ZIP of those files, or select a PNG or SVG exported with **Embed scene** enabled.
 
 ## Development
 

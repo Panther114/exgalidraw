@@ -33,6 +33,7 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   const plainPython = python.replaceAll("\t", "    ");
   await writeText(page, plainPython);
   await page.mouse.click(425, 290, { button: "right" });
+  await expect(page.locator(".context-menu").getByRole("button", { name: /^Duplicate\b/ })).toBeVisible();
   await page.getByRole("menuitem", { name: "Convert to code block" }).click();
   const editor = page.getByRole("textbox", { name: "Code source" });
   await expect(editor).toHaveValue(plainPython);
@@ -171,4 +172,28 @@ test("accepts a local WOFF2 font from the compact workspace", async ({ page }) =
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByText("Nunito.woff2")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("migrates drawings and a shape library together", async ({ page }) => {
+  await page.goto("./");
+  await writeText(page, "Original Excalidraw drawing");
+  const buffer = await download(page, "Excalidraw drawing");
+  const { elements } = JSON.parse(buffer.toString());
+  const library = Buffer.from(JSON.stringify({
+    type: "excalidrawlib", version: 2,
+    libraryItems: [{ id: "imported-library-item", status: "unpublished", created: 1, name: "Imported shape", elements }],
+  }));
+  await page.getByRole("button", { name: "Board gallery", exact: true }).click();
+  await page.locator("input[type=file]").setInputFiles([
+    { name: "Project map.excalidraw", mimeType: "application/json", buffer },
+    { name: "Project notes.excalidraw", mimeType: "application/json", buffer },
+    { name: "Shapes.excalidrawlib", mimeType: "application/json", buffer: library },
+  ]);
+  await expect(page.getByRole("tab", { name: "Project map" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Project notes" })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem("excalidraw-libraryItems") ?? "[]").map((item: { id: string }) => item.id),
+  )).toContain("imported-library-item");
+  const migrated = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(migrated.elements[0].originalText).toBe("Original Excalidraw drawing");
 });

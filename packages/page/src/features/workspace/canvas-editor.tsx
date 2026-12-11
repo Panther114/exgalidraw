@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from "react";
+import { createPortal } from "react-dom";
 import {
   CaptureUpdateAction, Excalidraw, Footer, MainMenu, restoreElements,
   viewportCoordsToSceneCoords, WelcomeScreen,
@@ -70,7 +71,8 @@ export function CanvasEditor({
   onSaved: (drawing: Drawing) => void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
-  const [menu, showMenu] = useState<{ x: number; y: number; element: ExcalidrawElement } | null>(null);
+  const [menuElement, setMenuElement] = useState<ExcalidrawElement | null>(null);
+  const [menuSlot, setMenuSlot] = useState<HTMLLIElement | null>(null);
   const [editing, edit] = useState<ExcalidrawElement | null>(null);
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: string }>({
     ids: "", width: null, stroke: false,
@@ -82,6 +84,29 @@ export function CanvasEditor({
   const area = useRef<HTMLDivElement>(null);
   const frames = useRef("");
   const interacted = useRef(false);
+  useLayoutEffect(() => {
+    if (!menuElement || !area.current) return;
+    const host = area.current;
+    let slot: HTMLLIElement | null = null;
+    const findMenu = () => {
+      const list = host.querySelector("ul.context-menu");
+      if (list && list === slot?.parentElement) return;
+      slot?.remove();
+      slot = list ? document.createElement("li") : null;
+      if (slot) {
+        slot.className = "workspace-code-menu-item";
+        list!.prepend(slot);
+      }
+      setMenuSlot(slot);
+    };
+    const observer = new MutationObserver(findMenu);
+    observer.observe(host, { childList: true, subtree: true });
+    findMenu();
+    return () => {
+      observer.disconnect();
+      slot?.remove();
+    };
+  }, [menuElement]);
   useEffect(() => () => {
     slideIdOrderListRef.current = null;
   }, []);
@@ -90,13 +115,16 @@ export function CanvasEditor({
     window.addEventListener("paste", markInteraction, true);
     return () => window.removeEventListener("paste", markInteraction, true);
   }, []);
-  const initialData = useMemo(() => ({
-    elements: restoreElements(JSON.parse(drawing.elements), null),
-    appState: JSON.parse(drawing.appState),
-    files: JSON.parse(drawing.files),
-    libraryItems: getLocalStorage<LibraryItems>(KeyForLibraryItems, []),
-    scrollToContent: false,
-  }), [drawing]);
+  const initialData = useMemo(() => {
+    const appState = JSON.parse(drawing.appState);
+    return {
+      elements: restoreElements(JSON.parse(drawing.elements), null),
+      appState,
+      files: JSON.parse(drawing.files),
+      libraryItems: getLocalStorage<LibraryItems>(KeyForLibraryItems, []),
+      scrollToContent: appState.scrollX === undefined,
+    };
+  }, [drawing]);
 
   useImperativeHandle(handle, () => ({
     flush: save.flush,
@@ -207,16 +235,12 @@ export function CanvasEditor({
     }
   }} onPointerDownCapture={(event) => {
     interacted.current = true;
-    if (!(event.target instanceof Element) || !event.target.closest(".workspace-context")) showMenu(null);
+    if (!(event.target instanceof Element) || !event.target.closest(".context-menu")) setMenuElement(null);
   }}
     onContextMenuCapture={(event) => {
-      if (event.shiftKey) return;
       const element = hit(event);
-      if (element && !element.locked && ((element.type === "text" && !element.containerId) || getCode(element))) {
-        event.preventDefault();
-        event.stopPropagation();
-        showMenu({ x: Math.min(event.clientX, window.innerWidth - 225), y: Math.min(event.clientY, window.innerHeight - 100), element });
-      }
+      setMenuElement(element && !element.locked &&
+        ((element.type === "text" && !element.containerId) || getCode(element)) ? element : null);
     }}
     onDoubleClickCapture={(event) => {
       const element = hit(event);
@@ -312,15 +336,21 @@ export function CanvasEditor({
         <button onClick={() => recover(false)}>Reload newer version</button>
       </>}
     </div>
-    {menu && <div className="workspace-context" role="menu" style={{ left: menu.x, top: menu.y }}
-      onKeyDown={(event) => { if (event.key === "Escape") showMenu(null); }}>
-      <button role="menuitem" autoFocus onClick={() => { edit(menu.element); showMenu(null); }}>
-        {getCode(menu.element) ? "Edit code block" : "Convert to code block"}
-      </button>
-      {getCode(menu.element) && <button role="menuitem" onClick={() => {
-        updateElement(toPlainText(menu.element, getCode(menu.element)!.source)); showMenu(null);
-      }}>Convert back to text</button>}
-    </div>}
+    {menuElement && menuSlot?.isConnected && createPortal(
+      <>
+        <button className="context-menu-item" role="menuitem" onClick={() => {
+          api?.updateScene({ appState: { contextMenu: null } });
+          edit(menuElement);
+          setMenuElement(null);
+        }}><span className="context-menu-item__label">
+          {getCode(menuElement) ? "Edit code block" : "Convert to code block"}
+        </span></button>
+        {getCode(menuElement) && <button className="context-menu-item" role="menuitem" onClick={() => {
+          api?.updateScene({ appState: { contextMenu: null } });
+          updateElement(toPlainText(menuElement, getCode(menuElement)!.source));
+          setMenuElement(null);
+        }}><span className="context-menu-item__label">Convert back to text</span></button>}
+      </>, menuSlot)}
     {editing && <WorkspaceDialog title={getCode(editing) ? "Edit code block" : "Convert to code block"} wide close={() => edit(null)}>
       <CodeEditor font={codeFont} close={() => edit(null)} initial={getCode(editing) ?? {
         source: editing.type === "text" ? editing.originalText ?? editing.text : "",

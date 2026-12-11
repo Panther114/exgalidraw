@@ -1,4 +1,4 @@
-import { exportToCanvas, exportToSvg, getCommonBounds, restoreElements } from "@excalidraw/excalidraw";
+import { exportToCanvas, exportToSvg, getCommonBounds, loadFromBlob, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
 import { getFontConfig, saveFontConfig, type FontConfig } from "excali-shared";
@@ -51,12 +51,9 @@ export function canvasContent(elements: readonly ExcalidrawElement[], state: Par
 }
 
 export async function importCanvasFile(file: File) {
-  const data = JSON.parse(await file.text());
-  if (data?.type !== "excalidraw" || !Array.isArray(data.elements)) {
-    throw new Error("Choose a valid .excalidraw drawing.");
-  }
-  return newCanvas(file.name.replace(/\.excalidraw$/i, ""),
-    canvasContent(restoreElements(data.elements, null), data.appState ?? {}, data.files ?? {}));
+  const { elements, appState, files } = await loadFromBlob(file, null, null);
+  return newCanvas(file.name.replace(/\.(excalidraw|png|svg)$/i, ""),
+    canvasContent(elements, { ...appState, scrollX: undefined, scrollY: undefined, zoom: undefined }, files));
 }
 
 function scene(api: ExcalidrawImperativeAPI) {
@@ -150,6 +147,14 @@ export async function importBackup(file: File) {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const manifest = await zip.file("workspace.json")?.async("string");
+  if (!manifest) {
+    const entries = zip.file(/\.(excalidraw|excalidrawlib)$/i);
+    if (!entries.length) throw new Error("The ZIP contains no Excalidraw drawings or libraries.");
+    return Promise.all(entries.map(async (entry) => {
+      const name = entry.name.split("/").at(-1)!;
+      return new File([await entry.async("arraybuffer")], name, { type: "application/json" });
+    }));
+  }
   const data = manifest && JSON.parse(manifest);
   if (data?.format !== "exgalidraw" || data.version !== 1 ||
       !Array.isArray(data.drawings) || !Array.isArray(data.collections) || !Array.isArray(data.library)) {
@@ -189,4 +194,5 @@ export async function importBackup(file: File) {
   const known = new Set(library.map((item) => item.id));
   setLocalStorage(KeyForLibraryItems, [...library, ...data.library.filter((item: { id: string }) => !known.has(item.id))]);
   await saveFontConfig(fonts);
+  return null;
 }
