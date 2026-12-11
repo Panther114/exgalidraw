@@ -1,14 +1,16 @@
 # Exgalidraw
 
-Exgalidraw is a single-user drawing workspace based on the offline [Excali Local](https://github.com/azzgo/excali-local) editor. It keeps the familiar Excalidraw canvas and adds document tabs, a searchable gallery, editable syntax-highlighted code blocks, precise stroke widths, and custom fonts.
+[简体中文](./README.zh-CN.md)
+
+Exgalidraw is a single-user drawing workspace based on the offline [Excali Local](https://github.com/azzgo/excali-local) editor. It uses the Excalidraw canvas with a searchable gallery, editable syntax-highlighted code blocks, precise stroke widths, and custom fonts.
 
 The public app is hosted on [GitHub Pages](https://panther114.github.io/exgalidraw/). Boards, images, and fonts are stored in the current browser profile. After the initial online load finishes caching, the app opens and edits drawings offline.
 
 ## Using the workspace
 
-- Open or create drawings in the tab strip. Drag tabs to reorder them and use `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between them. Use `Control+Option` or `Command+Option` on macOS.
-- Right-click a standalone text box and choose **Convert to code block** from the normal context menu. Choose a language and theme, then save. Double-click the block to edit it. The block stores editable source with its rendered preview.
-- Select a shape, line, arrow, or freehand stroke to enter an exact stroke width. Upload custom handwriting, regular, or code fonts from **Settings** and reload to apply them.
+- Use the three-line menu to choose **New canvas**, **Switch canvas**, or **Board gallery**. Press `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between recently opened canvases. Use `Control+Option` or `Command+Option` on macOS.
+- Right-click a standalone text box and choose **Convert to code block**. Double-click a code block to edit it on the canvas. Press Escape or click outside to finish. The selected shape panel holds the language, theme, and line number settings. Line numbers are on by default.
+- Select a shape, line, arrow, or freehand stroke and enter an exact value in the existing **Stroke width** controls. Upload custom handwriting, regular, or code fonts from **Settings** and reload to apply them.
 - Create frames to make slides, click **Edit Slides** to arrange them, and click **Present** to navigate with the arrow keys. **Export** offers PNG, SVG, PDF, a compatible Excalidraw drawing, and a workspace backup.
 - Use the workspace ZIP to move editable code, font files, and other workspace data between browsers. Standard `.excalidraw` export writes code blocks as plain text so the drawings can open in upstream Excalidraw.
 

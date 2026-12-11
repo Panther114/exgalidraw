@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Provider } from "jotai";
 import { toast } from "sonner";
 import { clearFontSlot, getFontConfig, updateFontSlot, type FontConfig } from "excali-shared";
-import { loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/excalidraw";
+import { MainMenu, loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/excalidraw";
 import type { LibraryItems } from "@excalidraw/excalidraw/types";
 import {
-  IconChevronDown, IconFile, IconFolder, IconGridDots, IconPlus, IconSearch,
+  IconFile, IconFolder, IconGridDots, IconPlus, IconSearch,
   IconSettings, IconUpload, IconX,
 } from "@tabler/icons-react";
 import { CanvasEditor, type CanvasHandle } from "./canvas-editor";
@@ -96,15 +96,12 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
   const [gallery, showGallery] = useState(false);
   const galleryVisible = useRef(false);
   const [settings, showSettings] = useState(false);
-  const [exportMenu, showExport] = useState(false);
   const [search, setSearch] = useState("");
   const [collectionId, selectCollection] = useState("");
   const [prompt, setPrompt] = useState<{ kind: "rename" | "collection"; value: string; id?: string }>();
   const [failure, setFailure] = useState<string>();
   const [reload, retryLoad] = useState(0);
-  const [droppedTab, setDroppedTab] = useState<string>();
   const canvas = useRef<CanvasHandle>(null);
-  const drag = useRef<string | undefined>(undefined);
   const busy = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const { theme, handleThemeChange } = useEditorTheme();
@@ -175,8 +172,12 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     setTabs((current) => current.includes(id) ? current : [...current, id]);
   }), [active?.id, flush, run]);
 
-  const addBoard = (drawing = newCanvas()) => void run(async () => {
+  const addBoard = () => void run(async () => {
     if (!(await flush())) return;
+    const names = new Set(boards.map((board) => board.name));
+    let name = "Untitled canvas";
+    for (let index = 2; names.has(name); index++) name = `Untitled canvas ${index}`;
+    const drawing = newCanvas(name);
     if (collectionId) drawing.collectionIds = [collectionId];
     await saveDrawing(drawing);
     await refresh();
@@ -184,24 +185,9 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     setActive(drawing);
   });
 
-  const closeTab = (id: string) => void run(async () => {
-    const remaining = tabs.filter((item) => item !== id);
-    if (active?.id !== id) { setTabs(remaining); return; }
-    if (!(await flush())) return;
-    const adjacent = remaining[Math.max(0, tabs.indexOf(id) - 1)];
-    const next = adjacent ? await getCanvas(adjacent) : undefined;
-    if (!next) {
-      setActive(undefined);
-      setTabs([]);
-      try { localStorage.removeItem(TABS_KEY); } catch { /* Optional session preferences. */ }
-      return;
-    }
-    setTabs(remaining);
-    setActive(next);
-  });
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest(".code-inline-editor")) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "o") {
         event.preventDefault();
         event.stopPropagation();
@@ -242,69 +228,40 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
   });
 
   return <main className="exgalidraw-workspace">
-    <header className="workspace-bar">
-      <div className="workspace-brand"><img alt="" className="workspace-logo" src={`${import.meta.env.BASE_URL}exgalidraw-icon.png`} /><span>Exgalidraw</span></div>
-      <div className="workspace-tabstrip">
-        <div className="workspace-tabs" role="tablist" aria-label="Open canvases">
-          {tabs.map((id) => {
-            const board = boards.find((item) => item.id === id);
-            const name = board?.name ?? "Untitled canvas";
-            return <div key={id} draggable={tabs.length > 1}
-              className="workspace-tab" data-active={active?.id === id} data-drop={droppedTab === id}
-              onDragStart={(event) => { drag.current = id; event.dataTransfer.setData("text/plain", id); }}
-              onDragOver={(event) => { if (drag.current && drag.current !== id) { event.preventDefault(); setDroppedTab(id); } }}
-              onDragEnd={() => { drag.current = undefined; setDroppedTab(undefined); }}
-              onDrop={(event) => {
-                event.preventDefault();
-                const source = drag.current;
-                if (source && source !== id) setTabs((old) => {
-                  const next = old.filter((item) => item !== source);
-                  next.splice(old.indexOf(id), 0, source);
-                  return next;
-                });
-                drag.current = undefined;
-                setDroppedTab(undefined);
-              }}>
-              <button role="tab" type="button" aria-selected={active?.id === id}
-                title={name} onClick={() => openBoard(id)} onDoubleClick={() => board && rename(board)}>{name}</button>
-              <button type="button" aria-label={`Close ${name}`} onClick={() => closeTab(id)}><IconX size={15} /></button>
-            </div>;
-          })}
-        </div>
-        <button type="button" className="workspace-icon" title="New canvas" aria-label="New canvas" onClick={() => addBoard()}><IconPlus size={19} /></button>
-      </div>
-      <div className="workspace-actions">
-        <button className="workspace-primary" aria-expanded={gallery} title="Board gallery" onClick={() => {
-          showGallery(!gallery);
-          if (!gallery) void flush().then(refresh).catch((error) => toast.error(describeError(error)));
-        }}><IconGridDots size={17} /><span>Board gallery</span></button>
-        <div className="workspace-export">
-          <button title="Export" aria-expanded={exportMenu} onClick={() => showExport(!exportMenu)}
-            onKeyDown={(event) => { if (event.key === "Escape") showExport(false); }}>
-            <IconUpload size={16} /><span>Export</span><IconChevronDown size={14} />
-          </button>
-          {exportMenu && <div className="workspace-dropdown">
-            {([["excalidraw", "Excalidraw drawing"], ["png", "High-resolution PNG"],
-              ["svg", "SVG image"], ["pdf", "Presentation PDF"]] as const).map(([format, label]) =>
-              <button key={format} disabled={!active} onClick={() => {
-                showExport(false);
-                void run(async () => {
-                  const api = canvas.current?.api();
-                  if (api) await exportCanvas(api, activeName, format);
-                });
-              }}>{label}</button>)}
-            <button onClick={() => { showExport(false); void run(async () => { if (await flush()) await exportBackup(); }); }}>
-              Workspace backup
-            </button>
-          </div>}
-        </div>
-        <button title="Settings" onClick={() => showSettings(true)}><IconSettings size={17} /><span>Settings</span></button>
-      </div>
-    </header>
     <div className="workspace-content">
       {active ? <Provider key={`${active.id}:${instance}`}>
         <CanvasEditor drawing={active} theme={theme} changeTheme={handleThemeChange} codeFont={codeFont}
-          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={onCanvasSaved} />
+          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={onCanvasSaved}
+          workspaceMenu={<>
+            <MainMenu.Item icon={<IconPlus size={16} />} onSelect={() => addBoard()}>New canvas</MainMenu.Item>
+            <MainMenu.Sub>
+              <MainMenu.Sub.Trigger icon={<IconFile size={16} />}>Switch canvas</MainMenu.Sub.Trigger>
+              <MainMenu.Sub.Content className="workspace-board-switcher">
+                {boards.map((board) => <MainMenu.Item key={board.id} selected={board.id === active.id}
+                  data-active={board.id === active.id} onSelect={() => openBoard(board.id)}>{board.name}</MainMenu.Item>)}
+              </MainMenu.Sub.Content>
+            </MainMenu.Sub>
+            <MainMenu.Item icon={<IconGridDots size={16} />} onSelect={() => {
+              showGallery(true);
+              void flush().then(refresh).catch((error) => toast.error(describeError(error)));
+            }}>Board gallery</MainMenu.Item>
+            <MainMenu.Item icon={<IconFile size={16} />} onSelect={() => rename(active)}>Rename canvas</MainMenu.Item>
+            <MainMenu.Sub>
+              <MainMenu.Sub.Trigger icon={<IconUpload size={16} />}>Export</MainMenu.Sub.Trigger>
+              <MainMenu.Sub.Content>
+                {([["excalidraw", "Excalidraw drawing"], ["png", "High-resolution PNG"],
+                  ["svg", "SVG image"], ["pdf", "Presentation PDF"]] as const).map(([format, label]) =>
+                  <MainMenu.Item key={format} onSelect={() => void run(async () => {
+                    const api = canvas.current?.api();
+                    if (api) await exportCanvas(api, activeName, format);
+                  })}>{label}</MainMenu.Item>)}
+                <MainMenu.Item onSelect={() => void run(async () => { if (await flush()) await exportBackup(); })}>
+                  Workspace backup
+                </MainMenu.Item>
+              </MainMenu.Sub.Content>
+            </MainMenu.Sub>
+            <MainMenu.Item icon={<IconSettings size={16} />} onSelect={() => showSettings(true)}>Settings</MainMenu.Item>
+          </>} />
       </Provider> : <div className="workspace-empty">
         {failure ? <><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button onClick={() => retryLoad((value) => value + 1)}>Try again</button></>
           : boards.length ? <><h2>Open a canvas</h2><button onClick={() => showGallery(true)}>Board gallery</button></>

@@ -1,6 +1,12 @@
-# Excali Local
+# Exgalidraw
 
 [English](./README.md)
+
+- 使用左上角的三横线菜单新建画布、切换画布，或打开画布图库。也可以按 `Ctrl+Alt+Left` 或 `Ctrl+Alt+Right` 切换近期打开的画布。macOS 可使用 `Control+Option` 或 `Command+Option`。
+- 右键单独的文本框，选择 **Convert to code block**。双击代码块即可在画布中编辑，按 Escape 或点击外部区域结束。在选中对象的属性面板中可以设置语言、主题和行号，行号默认开启。
+- 选中形状、线条、箭头或手绘笔迹后，在现有的 **Stroke width** 控件中输入精确线宽。在 **Settings** 中上传自定义字体后，重新加载即可应用。
+
+## 上游项目 Excali Local
 
 > 一款本地优先、完全离线的 Excalidraw 应用，整个运行在你的浏览器里。
 

@@ -10,11 +10,27 @@ async function writeText(page: Page, source: string) {
   await page.keyboard.press("Escape");
 }
 
+async function workspaceMenu(page: Page) {
+  await page.getByTestId("main-menu-trigger").click();
+}
+
+async function workspaceCommand(page: Page, name: string) {
+  await workspaceMenu(page);
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
+async function canvasSwitcher(page: Page) {
+  await workspaceMenu(page);
+  await page.getByRole("menuitem", { name: "Switch canvas", exact: true }).press("ArrowRight");
+  return page.getByRole("menu", { name: "Switch canvas" });
+}
+
 async function download(page: Page, button: string) {
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await workspaceMenu(page);
+  await page.getByRole("menuitem", { name: "Export", exact: true }).press("ArrowRight");
   const [file] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: button }).click(),
+    page.getByRole("menuitem", { name: button, exact: true }).click(),
   ]);
   const path = await file.path();
   return readFile(path);
@@ -38,16 +54,24 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   const editor = page.getByRole("textbox", { name: "Code source" });
   await expect(editor).toHaveValue(plainPython);
   await expect(page.getByLabel("Language")).toHaveValue("python");
+  const properties = page.getByRole("region", { name: "Selected shape actions" });
+  const numbers = properties.getByRole("checkbox", { name: "Line numbers" });
+  await expect(numbers).toBeChecked();
+  await expect(page.getByRole("dialog", { name: "Edit code block" })).toHaveCount(0);
   await editor.fill(python);
-  await page.getByRole("button", { name: "Save code block" }).click();
-  await expect(page.getByRole("button", { name: "Edit code" })).toBeVisible();
+  await editor.press("Escape");
+  await expect(editor).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByRole("button", { name: "Edit code" })).toHaveCount(0);
   await page.getByRole("button", { name: "Redo" }).click();
-  await page.mouse.dblclick(445, 330);
+  await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);
-  await page.getByLabel("Theme", { exact: true }).selectOption("dark");
-  await page.getByRole("button", { name: "Save code block" }).click();
+  await editor.press("Escape");
+  await properties.getByLabel("Theme", { exact: true }).selectOption("dark");
+  await numbers.uncheck();
+  await properties.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await expect(numbers).not.toBeChecked();
+  await expect(properties.getByLabel("Theme", { exact: true })).toHaveValue("dark");
+  await properties.getByRole("button", { name: "Delete", exact: true }).click();
   const svg = await download(page, "SVG image");
   expect(svg.toString()).toContain("data:image/png");
   const pdf = await download(page, "Presentation PDF");
@@ -57,23 +81,24 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   const plain = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(plain.elements[0]).toMatchObject({ type: "text", originalText: python });
 
-  await page.getByRole("button", { name: "New canvas" }).click();
-  await expect(page.getByRole("tab")).toHaveCount(2);
-  await page.getByRole("tab").first().click();
-  await expect(page.getByRole("tab").first()).toHaveAttribute("aria-selected", "true");
+  await workspaceCommand(page, "New canvas");
+  const switcher = await canvasSwitcher(page);
+  await expect(switcher.getByRole("menuitem")).toHaveCount(2);
+  await switcher.getByRole("menuitem", { name: "Untitled canvas", exact: true }).click();
   await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
-  await page.mouse.dblclick(445, 330);
+  await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);
-  await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("dark");
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(properties.getByLabel("Theme", { exact: true })).toHaveValue("dark");
+  await expect(numbers).not.toBeChecked();
+  await editor.press("Escape");
 
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
-  await page.mouse.dblclick(445, 330);
+  await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);
   expect(errors).toEqual([]);
   expect(remoteRequests).toEqual([]);
@@ -86,7 +111,7 @@ test("persists fractional stroke width and restores a workspace backup", async (
   await page.mouse.down();
   await page.mouse.move(590, 415);
   await page.mouse.up();
-  const width = page.getByRole("spinbutton", { name: "Stroke width in pixels" });
+  const width = page.getByRole("group", { name: "Stroke width", exact: true }).getByRole("spinbutton", { name: "Stroke width in pixels" });
   await width.fill("3.75");
   await width.press("Enter");
   const board = JSON.parse((await download(page, "Excalidraw drawing")).toString());
@@ -96,7 +121,7 @@ test("persists fractional stroke width and restores a workspace backup", async (
   const restored = await browser.newPage({ baseURL });
   try {
     await restored.goto("./");
-    await restored.getByRole("button", { name: "Board gallery", exact: true }).click();
+    await workspaceCommand(restored, "Board gallery");
     await restored.locator("input[type=file]").setInputFiles({
       name: "exgalidraw-workspace.zip", mimeType: "application/zip", buffer: backup,
     });
@@ -138,7 +163,7 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
   await page.locator(".excalidraw-wysiwyg").fill("Newer stored edit");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
-  await page.getByRole("button", { name: "Board gallery", exact: true }).click();
+  await workspaceCommand(page, "Board gallery");
   await page.getByRole("textbox", { name: "Search boards" }).fill("Newer stored edit");
   await expect(page.getByRole("listitem")).toHaveCount(1);
 
@@ -147,7 +172,9 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
   await other.keyboard.press("Escape");
   await expect(other.getByText("Newer version exists")).toBeVisible();
   await other.getByRole("button", { name: "Save a copy" }).click();
-  await expect(other.getByRole("tab", { name: /recovered/ })).toBeVisible();
+  await expect((await canvasSwitcher(other)).getByRole("menuitem", { name: /recovered/ })).toHaveAttribute("data-active", "true");
+  await other.keyboard.press("Escape");
+  await other.keyboard.press("Escape");
   const copy = JSON.parse((await download(other, "Excalidraw drawing")).toString());
   expect(copy.elements[0].originalText).toBe("Unsaved window edit");
   await other.close();
@@ -156,7 +183,7 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
 test("accepts a local WOFF2 font from the compact workspace", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto("./");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await workspaceCommand(page, "Settings");
   const input = page.getByLabel("Upload Code font");
   await input.setInputFiles({
     name: "invalid.woff2", mimeType: "font/woff2", buffer: Buffer.from("invalid"),
@@ -168,8 +195,8 @@ test("accepts a local WOFF2 font from the compact workspace", async ({ page }) =
   });
   await expect(page.getByText("Nunito.woff2")).toBeVisible();
   await page.getByRole("button", { name: "Reload to apply fonts" }).click();
-  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByTestId("main-menu-trigger")).toBeVisible();
+  await workspaceCommand(page, "Settings");
   await expect(page.getByText("Nunito.woff2")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -183,14 +210,19 @@ test("migrates drawings and a shape library together", async ({ page }) => {
     type: "excalidrawlib", version: 2,
     libraryItems: [{ id: "imported-library-item", status: "unpublished", created: 1, name: "Imported shape", elements }],
   }));
-  await page.getByRole("button", { name: "Board gallery", exact: true }).click();
+  await workspaceCommand(page, "Board gallery");
   await page.locator("input[type=file]").setInputFiles([
     { name: "Project map.excalidraw", mimeType: "application/json", buffer },
     { name: "Project notes.excalidraw", mimeType: "application/json", buffer },
     { name: "Shapes.excalidrawlib", mimeType: "application/json", buffer: library },
   ]);
-  await expect(page.getByRole("tab", { name: "Project map" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Project notes" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /Project notes/ })).toBeVisible();
+  await page.getByRole("button", { name: "Close gallery" }).click();
+  const switcher = await canvasSwitcher(page);
+  await expect(switcher.getByRole("menuitem", { name: "Project map" })).toBeVisible();
+  await expect(switcher.getByRole("menuitem", { name: "Project notes" })).toHaveAttribute("data-active", "true");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await expect.poll(() => page.evaluate(() =>
     JSON.parse(localStorage.getItem("excalidraw-libraryItems") ?? "[]").map((item: { id: string }) => item.id),
   )).toContain("imported-library-item");
