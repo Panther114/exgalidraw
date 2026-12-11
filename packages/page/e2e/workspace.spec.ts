@@ -44,6 +44,43 @@ async function download(page: Page, button: string) {
   return readFile(path);
 }
 
+test("keeps the text conversion menu item highlighted and clickable", async ({ page }) => {
+  const source = `df.sort_values(by=["age", "score"], ascending=[True, False], na_position="last")
+df = df.drop_duplicates(subset=["student_id"], keep="last")
+
+# Value frequencies
+df["city"].value_counts(normalize=False, sort=True, ascending=False, dropna=True)
+
+# Unique values
+df["city"].unique()
+df["city"].nunique(dropna=True)
+
+# Data type conversion
+df["age"] = df["age"].astype(int)
+df = df.astype({"age": int, "score": float})
+
+# Select columns by data type
+df.select_dtypes(include=["int64", "float64"])
+df.select_dtypes(include="number")
+df.select_dtypes(exclude="number")
+
+# Convert numerical data
+df["score"] = pd.to_numeric(df["score"], errors="coerce")`;
+  await page.goto("./");
+  await writeText(page, source);
+  await expect(page.locator(".excalidraw-wysiwyg")).toHaveCount(0);
+  await page.mouse.click(550, 315, { button: "right" });
+  const duplicate = page.locator(".context-menu").getByRole("button", { name: /^Duplicate\b/ });
+  await duplicate.hover();
+  const highlight = await duplicate.evaluate((button) => getComputedStyle(button).backgroundColor);
+  const convert = page.getByRole("menuitem", { name: "Convert to code block" });
+  await convert.hover();
+  await expect(convert).toHaveCSS("background-color", highlight);
+  // Keep the pointer down across animation frames, as in a real click.
+  await convert.click({ delay: 150 });
+  await expect(page.getByRole("textbox", { name: "Code source" })).toHaveValue(source);
+});
+
 test("converts, edits, exports and restores Python code", async ({ page, context }) => {
   const errors: string[] = [];
   const remoteRequests: string[] = [];
@@ -94,6 +131,7 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   const switcher = await canvasSwitcher(page);
   await expect(switcher.getByRole("menuitem")).toHaveCount(2);
   await switcher.getByRole("menuitem", { name: "Untitled canvas", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Board name: Untitled canvas. Rename", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
   await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);

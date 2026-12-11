@@ -107,7 +107,9 @@ function useHostSlot(enabled: boolean, find: (root: HTMLElement) => { parent: El
         setSlot(null);
         return;
       }
-      if (node.parentElement !== place.parent || (place.before && node.nextSibling !== place.before)) {
+      // A slot at the start of its parent is itself returned as firstChild.
+      if (node.parentElement !== place.parent ||
+          (place.before && place.before !== node && node.nextSibling !== place.before)) {
         place.parent.insertBefore(node, place.before);
       }
       setSlot(node);

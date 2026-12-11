@@ -159,7 +159,6 @@
 
 /* ---------- Context menu items ---------- */
 .excalidraw .workspace-menu-items { list-style: none; }
-.excalidraw .workspace-menu-items .context-menu-item:hover { background-color: var(--popup-secondary-bg-color, var(--button-hover-bg)); }
 .excalidraw .workspace-menu-items .context-menu-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 
 /* ---------- Stroke width control (matches the opacity slider) ---------- */
