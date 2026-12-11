@@ -1,143 +1,358 @@
+/*
+ * Exgalidraw workspace styles.
+ * Surfaces rendered inside the editor reuse Excalidraw's own design tokens
+ * (--island-bg-color, --button-hover-bg, --color-primary, --ui-font, ...), so
+ * they follow the editor theme exactly. Surfaces outside the editor (dialogs,
+ * the loading state) mirror the same values through --workspace-* tokens.
+ */
 .exgalidraw-workspace, .workspace-dialog {
   --workspace-bg: #fff;
   --workspace-surface: #fff;
   --workspace-ink: #1b1b1f;
-  --workspace-muted: #62626a;
-  --workspace-border: #e0dfff;
+  --workspace-muted: #5c5c66;
+  --workspace-border: #e9ecef;
+  --workspace-field-border: #d5d4e6;
   --workspace-hover: #f1f0ff;
   --workspace-accent: #6965db;
+  --workspace-accent-hover: #5753d0;
   --workspace-accent-ink: #fff;
+  --workspace-danger: #db6965;
+  --workspace-danger-hover: #d65550;
   color: var(--workspace-ink);
+  font-family: Assistant, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 .dark .exgalidraw-workspace, .dark .workspace-dialog {
   --workspace-bg: #121212;
   --workspace-surface: #232329;
-  --workspace-ink: #f0efff;
-  --workspace-muted: #b8b5cd;
-  --workspace-border: #3c3a52;
+  --workspace-ink: #e3e3e8;
+  --workspace-muted: #a6a6b1;
+  --workspace-border: #2e2d39;
+  --workspace-field-border: #46455a;
   --workspace-hover: #2e2d39;
   --workspace-accent: #a8a5ff;
-  --workspace-accent-ink: #232329;
+  --workspace-accent-hover: #bbb8ff;
+  --workspace-accent-ink: #121212;
+  --workspace-danger: #ffa8a5;
+  --workspace-danger-hover: #ffbebb;
 }
 .exgalidraw-workspace, .canvas-host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .exgalidraw-workspace { background: var(--workspace-bg); }
-/* Workspace commands share the editor's own menu and typography. */
-.exgalidraw-workspace, .workspace-dialog { font-family: Assistant, system-ui, sans-serif; }
-.workspace-board-switcher { max-height: min(55dvh, 25rem); overflow-y: auto; }
-.workspace-gallery footer > button,
-.workspace-dialog-actions > button, .workspace-file-button, .workspace-empty > button,
-.font-row > button, .workspace-canvas-tools button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap;
-  border: 1px solid var(--workspace-border); border-radius: 7px; min-height: 34px;
-  padding: 5px 10px; background: var(--workspace-surface); font-size: 13px;
-}
-button { cursor: pointer; }
-button:disabled { cursor: default; opacity: .55; }
-.workspace-primary { background: var(--workspace-accent) !important; color: var(--workspace-accent-ink); border-color: transparent !important; }
-.workspace-dropdown {
-  position: absolute; right: 0; top: calc(100% + 6px); color: var(--workspace-ink);
-  min-width: 185px; padding: 4px; background: var(--workspace-surface); border: 1px solid var(--workspace-border);
-  border-radius: 8px; box-shadow: 0 8px 25px #1424371c; z-index: 12;
-}
-.workspace-dropdown > button, .workspace-dropdown > label {
-  display: flex; align-items: center; gap: 7px; text-align: left; width: 100%;
-  padding: 7px 9px; border-radius: 5px; font-size: 13px;
-}
-.workspace-dropdown > :hover, .workspace-icon:hover, .gallery-open:hover {
-  background: var(--workspace-hover);
-}
-.workspace-code-menu-item { border-bottom: 1px solid var(--workspace-border); margin-bottom: 3px; padding-bottom: 3px; }
-.workspace-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 6px; flex: none; }
 .workspace-content { display: flex; flex: 1; min-height: 0; position: relative; }
 .canvas-host { position: relative; flex: 1; min-width: 0; }
 .canvas-host:fullscreen { background: var(--workspace-bg); }
+.canvas-body { position: relative; flex: 1; min-height: 0; }
+.workspace-board-switcher { max-height: min(55dvh, 25rem); overflow-y: auto; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* Code blocks are images: hide image-only affordances while one is selected. */
 .canvas-host[data-code-selected=true] .HintViewer { visibility: hidden; }
 .canvas-host[data-code-selected=true] button[aria-label="Crop image"],
 .canvas-host[data-code-selected=true] .context-menu [data-testid="cropEditor"] { display: none; }
 .canvas-host .excalidraw .library-menu-browse-button { display: none; }
-.canvas-body { position: relative; flex: 1; min-height: 0; }
-.canvas-save {
-  position: absolute; z-index: 2; bottom: 12px; right: 13px;
-  color: var(--workspace-muted); display: flex; align-items: center; gap: 9px;
-  padding: 3px 7px; border-radius: 5px; font-size: 11px; background: var(--workspace-surface);
+
+/* ---------- Buttons shared by dialogs and panels ---------- */
+.workspace-button, .excalidraw .boards-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem; white-space: nowrap;
+  height: 2.25rem; padding: 0 .875rem; border-radius: .5rem; cursor: pointer;
+  font: 600 .875rem/1 var(--ui-font, inherit);
+  border: 1px solid var(--workspace-field-border); background: var(--workspace-surface); color: var(--workspace-ink);
+  transition: background-color .12s, border-color .12s;
 }
-.canvas-save > button { text-decoration: underline; color: var(--workspace-ink); }
-.workspace-canvas-tools { display: flex; gap: 5px; }
-.stroke-width { display: grid; gap: 4px; margin-top: 6px; }
-.stroke-width > div { display: flex; align-items: center; gap: 6px; }
-.stroke-width [type=range] { flex: 1; min-width: 0; max-width: 88px; accent-color: var(--color-primary, var(--workspace-accent)); }
-.stroke-width [type=number] { width: 54px; }
-.stroke-width [type=number], .code-properties select {
-  border: 1px solid var(--default-border-color, var(--workspace-border));
-  border-radius: 5px; padding: 2px 4px; background: var(--island-bg-color, var(--workspace-surface)); color: inherit;
+.workspace-button:hover { background: var(--workspace-hover); }
+.workspace-button:focus-visible, .excalidraw .boards-button:focus-visible {
+  outline: 2px solid var(--workspace-accent); outline-offset: 1px;
 }
-.code-properties { display: grid; gap: .4rem; padding: .375rem; min-width: 115px; font-size: .8125rem; }
-.code-properties label { display: flex; gap: 5px; align-items: center; justify-content: space-between; }
-.code-properties label:last-child { justify-content: flex-start; }
-.workspace-gallery {
-  width: min(305px, 100vw); padding: 14px 15px; flex: none; display: flex; flex-direction: column;
-  gap: 13px; border-left: 1px solid var(--workspace-border); background: var(--workspace-bg);
-}
-.workspace-gallery header, .workspace-dialog header { display: flex; justify-content: space-between; align-items: center; }
-.workspace-gallery h2, .workspace-dialog h2, .workspace-empty h2 { font-size: 17px; font-weight: 680; }
-.gallery-search { display: flex; align-items: center; gap: 8px; padding: 7px 9px; }
-.gallery-search, .gallery-collection select, .workspace-form select, .workspace-form input:not([type=checkbox], [type=file]) {
-  border: 1px solid var(--workspace-border); border-radius: 6px; color: var(--workspace-ink); background: var(--workspace-surface);
-}
-.gallery-search input { width: 100%; font-size: 13px; }
-.gallery-search input:focus { outline: none; }
-.gallery-search:focus-within { outline: 2px solid var(--workspace-accent); outline-offset: 1px; }
-.gallery-collection { display: flex; align-items: end; gap: 5px; font-size: 13px; }
-.gallery-collection label { flex: 1; }
-.gallery-collection select { width: 100%; margin-top: 4px; padding: 6px; display: block; }
-.gallery-list { border-top: 1px solid var(--workspace-border); overflow: auto; }
-.gallery-list li { display: flex; align-items: center; gap: 5px; border-bottom: 1px solid var(--workspace-border); }
-.gallery-open { display: flex; align-items: center; gap: 10px; padding: 12px 6px; text-align: left; flex: 1; min-width: 0; }
-.gallery-open svg { flex: none; }
-.gallery-open strong, .gallery-open small { display: block; overflow-wrap: anywhere; }
-.gallery-open strong { font-size: 13px; }
-.gallery-open small, .font-row small { font-size: 11px; color: var(--workspace-muted); }
-.gallery-board-menu { margin-right: 3px; }
-.gallery-board-menu summary { list-style: none; cursor: pointer; padding: 5px; }
-.gallery-board-menu .workspace-dropdown { position: fixed; top: auto; right: 18px; max-height: 45vh; overflow: auto; }
-.workspace-gallery footer { margin-top: auto; }
-.gallery-empty, .workspace-empty { font-size: 13px; color: var(--workspace-muted); }
-.workspace-empty { display: grid; justify-items: center; align-content: center; gap: 10px; flex: 1; }
+.workspace-button:disabled { cursor: default; opacity: .55; }
+.workspace-primary { background: var(--workspace-accent); border-color: transparent; color: var(--workspace-accent-ink); }
+.workspace-primary:hover { background: var(--workspace-accent-hover); }
+.workspace-danger { background: var(--workspace-danger); border-color: transparent; color: #fff; }
+.dark .workspace-danger { color: #121212; }
+.workspace-danger:hover { background: var(--workspace-danger-hover); }
+
+/* ---------- Dialogs (mirrors Excalidraw's confirm dialog) ---------- */
 .workspace-dialog {
-  width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto;
+  width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; box-sizing: border-box;
   background: var(--workspace-surface); border: 1px solid var(--workspace-border);
-  border-radius: 13px; padding: 17px 19px; overflow: auto; box-shadow: 0 20px 55px #111e3540;
+  border-radius: .75rem; padding: 2rem 2.25rem 2rem; overflow: auto;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .02), 0 12px 40px rgb(0 0 0 / .18);
 }
-.workspace-dialog.is-wide { width: min(760px, calc(100vw - 24px)); }
-.workspace-dialog::backdrop { background: #16253666; }
-.workspace-dialog header > button { display: grid; padding: 4px; place-items: center; }
-.workspace-form { display: grid; gap: 13px; padding-top: 14px; font-size: 13px; }
-.workspace-form label > input:not([type=checkbox], [type=file]), .workspace-form select { display: block; padding: 6px 8px; margin-top: 4px; }
-.workspace-form label > input:not([type=checkbox], [type=file]) { width: 100%; }
-.workspace-dialog-actions { display: flex; justify-content: end; gap: 8px; }
-.font-row { display: flex; align-items: center; gap: 7px; padding-block: 8px; border-top: 1px solid var(--workspace-border); }
+.workspace-dialog::backdrop { background: rgb(18 18 18 / .2); backdrop-filter: blur(1px); }
+.dark .workspace-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.workspace-dialog header {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  border-bottom: 1px solid var(--workspace-border); padding-bottom: .75rem;
+}
+.workspace-dialog h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.workspace-dialog header > button {
+  display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: .5rem;
+  background: transparent; color: var(--workspace-muted); cursor: pointer;
+}
+.workspace-dialog header > button:hover { background: var(--workspace-hover); color: var(--workspace-ink); }
+.workspace-form { display: grid; gap: .875rem; padding-top: 1.25rem; font-size: 1rem; line-height: 1.5; }
+.workspace-form h3 { margin: 0; font-size: 1rem; font-weight: 700; }
+.workspace-form p { margin: 0; color: var(--workspace-muted); font-size: .9375rem; }
+.workspace-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
+.font-row { display: flex; align-items: center; gap: .5rem; padding-block: .625rem; border-top: 1px solid var(--workspace-border); }
 .font-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.font-row small { display: block; }
-.workspace-file-button { position: relative; cursor: pointer; }
+.font-row strong { font-size: .9375rem; }
+.font-row small { display: block; font-size: .8125rem; color: var(--workspace-muted); }
+.workspace-file-button { position: relative; }
 .workspace-file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.workspace-file-button:focus-within { outline: 2px solid var(--workspace-accent); }
+.workspace-file-button:focus-within { outline: 2px solid var(--workspace-accent); outline-offset: 1px; }
+.workspace-empty {
+  display: grid; justify-items: center; align-content: center; gap: .75rem; flex: 1;
+  color: var(--workspace-muted); font-size: .9375rem;
+}
+.workspace-empty h2 { margin: 0; color: var(--workspace-ink); font-size: 1.25rem; }
+
+/* ---------- Save status ---------- */
+.canvas-save {
+  position: absolute; z-index: 4; bottom: 4.25rem; right: 1rem;
+  display: flex; align-items: center; gap: .625rem; padding: .375rem .75rem; border-radius: .5rem;
+  font: 500 .8125rem var(--ui-font, inherit);
+  color: var(--workspace-ink); background: var(--workspace-surface);
+  box-shadow: 0 0 0 1px var(--workspace-border), 0 4px 14px rgb(0 0 0 / .08);
+}
+.canvas-save > button {
+  border: 0; padding: 0; background: none; color: var(--workspace-accent); font: inherit; font-weight: 600; cursor: pointer;
+}
+
+/* ---------- Brand on the welcome screen ---------- */
+.excalidraw .exgalidraw-logo { display: flex; align-items: center; justify-content: center; gap: .875rem; }
+.excalidraw .exgalidraw-logo svg { flex: none; filter: drop-shadow(0 4px 10px rgb(76 55 212 / .25)); }
+.excalidraw .exgalidraw-logo-text {
+  font-family: Excalifont, Virgil, "Segoe Print", cursive; font-size: 2.75rem; line-height: 1;
+  color: #30258f; letter-spacing: .01em;
+}
+.excalidraw.theme--dark .exgalidraw-logo-text { color: #dcd8ff; }
+
+/* ---------- Board title (top left, next to the menu) ---------- */
+.excalidraw .excalidraw-ui-top-left { display: flex; align-items: center; gap: .5rem; }
+.excalidraw .board-title { order: 1; min-width: 0; pointer-events: var(--ui-pointerEvents); }
+.excalidraw .board-title-button, .excalidraw .board-title-input {
+  box-sizing: border-box; height: var(--lg-button-size, 2.25rem); max-width: min(22rem, 34vw);
+  padding: 0 .75rem; border-radius: var(--border-radius-lg);
+  font: 600 .875rem var(--ui-font); color: var(--color-on-surface);
+}
+.excalidraw .board-title-button {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 0; background: transparent; cursor: text;
+}
+.excalidraw .board-title-button:hover { background: var(--button-hover-bg); }
+.excalidraw .board-title-button:focus-visible { outline: 2px solid var(--color-primary); }
+.excalidraw .board-title-input {
+  width: min(22rem, 34vw); border: 1px solid var(--color-primary); outline: 0;
+  background: var(--island-bg-color); box-shadow: 0 0 0 3px var(--color-primary-light);
+}
+@media (max-width: 730px) { .excalidraw .board-title { display: none; } }
+
+/* ---------- Code tool button in the main toolbar ---------- */
+.excalidraw .workspace-code-tool { display: contents; }
+.excalidraw .workspace-code-tool-button {
+  border: 0; padding: 0; margin: 0; background: transparent; cursor: pointer; border-radius: var(--border-radius-lg);
+}
+.excalidraw .workspace-code-tool-button:hover .ToolIcon__icon { background: var(--button-hover-bg); }
+.excalidraw .workspace-code-tool-button:focus-visible .ToolIcon__icon { outline: 2px solid var(--color-primary); }
+
+/* ---------- Context menu items ---------- */
+.excalidraw .workspace-menu-items { list-style: none; }
+.excalidraw .workspace-menu-items .context-menu-item:hover { background-color: var(--popup-secondary-bg-color, var(--button-hover-bg)); }
+.excalidraw .workspace-menu-items .context-menu-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+/* ---------- Stroke width control (matches the opacity slider) ---------- */
+.excalidraw .workspace-stroke-slot { margin-top: .5rem; }
+.excalidraw .stroke-width { display: flex; align-items: center; gap: .625rem; }
+.excalidraw .stroke-width .range-input { flex: 1; min-width: 4rem; margin: 0; cursor: pointer; }
+.excalidraw .stroke-width-value {
+  position: relative; display: flex; align-items: center; flex: none; width: 3.75rem; height: 1.75rem;
+  border: 1px solid var(--default-border-color); border-radius: var(--border-radius-md, .375rem);
+  background: var(--input-bg-color, var(--island-bg-color)); box-sizing: border-box;
+}
+.excalidraw .stroke-width-value:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-light); }
+.excalidraw .stroke-width-value input {
+  width: 100%; min-width: 0; height: 100%; padding: 0 1.4rem 0 .45rem; border: 0; outline: 0; background: transparent;
+  font: 400 .8125rem var(--ui-font); color: var(--text-primary-color); appearance: textfield; -moz-appearance: textfield;
+}
+.excalidraw .stroke-width-value input::-webkit-inner-spin-button,
+.excalidraw .stroke-width-value input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.excalidraw .stroke-width-value span {
+  position: absolute; right: .45rem; font-size: .75rem; color: var(--color-gray-50, #868e96); pointer-events: none;
+}
+
+/* ---------- Code properties (selected code block) ---------- */
+.excalidraw .workspace-code-slot { display: contents; }
+.excalidraw .code-properties { display: flex; flex-direction: column; gap: .75rem; }
+.excalidraw .code-properties fieldset { margin: 0; padding: 0; border: 0; }
+.excalidraw .code-properties legend { padding: 0; margin-bottom: .25rem; font-size: .75rem; color: var(--text-primary-color); }
+.excalidraw .code-properties select {
+  width: 100%; height: 2rem; padding: 0 2rem 0 .625rem; box-sizing: border-box; cursor: pointer;
+  border: 1px solid var(--default-border-color); border-radius: var(--border-radius-lg);
+  font: 400 .875rem var(--ui-font); color: var(--text-primary-color);
+  background: var(--input-bg-color, var(--island-bg-color)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23868e96' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right .625rem center;
+  appearance: none;
+}
+.excalidraw .code-properties select:hover { border-color: var(--color-gray-40, #ced4da); }
+.excalidraw .code-properties select:focus-visible { outline: 0; border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-light); }
+.excalidraw .code-properties .buttonList { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.excalidraw .code-properties .buttonList input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.excalidraw .code-properties .buttonList label:focus-within { box-shadow: 0 0 0 2px var(--color-primary); }
+.excalidraw .code-properties-separator { width: 1px; height: 1.25rem; background: var(--default-border-color); margin: 0 .125rem; }
+
+/* ---------- Inline code editor ---------- */
 .code-inline-editor {
-  position: fixed; z-index: 5; display: flex; transform-origin: top left;
-  border: 1px solid; border-radius: 8px; box-sizing: border-box;
-  font-size: 14px; line-height: 21px; tab-size: 4;
+  position: fixed; z-index: 5; display: block; transform-origin: top left; box-sizing: border-box;
+  border: 1px solid; tab-size: 4; text-align: left;
+  box-shadow: 0 0 0 2px var(--code-caret), 0 12px 32px rgb(0 0 0 / .18);
 }
-.code-inline-editor:focus-within { outline: 1px solid var(--color-primary, #6965db); }
-.code-gutter { flex: none; text-align: right; overflow: hidden; pointer-events: none; }
-.code-content { position: relative; flex: 1; min-width: 0; }
-.code-inline-editor pre, .code-inline-editor textarea {
-  font: inherit; letter-spacing: inherit; white-space: pre; margin: 0; padding: 9px; tab-size: 4;
+.code-inline-badge {
+  position: absolute; bottom: calc(100% + 6px); right: 0; padding: 2px 8px; border-radius: 6px;
+  font: 600 11px/18px Assistant, system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+  color: #fff; background: var(--code-caret); opacity: .92;
 }
-.code-content > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.code-gutter {
+  position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; margin: 0; box-sizing: border-box;
+  overflow: hidden; pointer-events: none; text-align: right; border-right: 1px solid;
+  font: inherit; white-space: pre;
+}
+.code-preview, .code-inline-editor textarea {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; box-sizing: border-box; border: 0;
+  font: inherit; letter-spacing: inherit; white-space: pre; tab-size: 4; font-variant-ligatures: none;
+}
 .code-preview { overflow: hidden; pointer-events: none; }
-.code-content textarea { overflow: auto; resize: none; background: transparent; color: transparent; caret-color: #24292f; outline: none; }
-.code-inline-editor[data-theme=dark] textarea { caret-color: #e6edf3; }
-.code-content textarea::selection { background: #468bbe50; }
-.code-error { position: absolute; top: 100%; left: 0; width: 100%; background: var(--workspace-surface); padding: 4px 8px; }
-@media (max-width: 690px) {
-  .workspace-gallery { position: absolute; z-index: 9; inset: 0 0 0 auto; box-shadow: -6px 0 25px #1327371c; }
+.code-inline-editor textarea {
+  z-index: 2; overflow: auto; resize: none; background: transparent; color: transparent;
+  caret-color: var(--code-caret); outline: none; scrollbar-width: thin;
 }
+.code-inline-editor textarea::selection { background: var(--code-selection); color: transparent; }
+.code-error {
+  position: absolute; top: calc(100% + 6px); left: 0; padding: 4px 8px; border-radius: 6px;
+  font: 500 12px Assistant, system-ui, sans-serif; color: #fff; background: #db6965;
+}
+
+/* ---------- Boards sidebar ---------- */
+.excalidraw .boards-sidebar-title { font: 700 1rem var(--ui-font); color: var(--color-on-surface); }
+.excalidraw .boards-panel {
+  display: flex; flex-direction: column; gap: .75rem; flex: 1; min-height: 0;
+  padding: .75rem .75rem 0; font-family: var(--ui-font); color: var(--color-on-surface);
+}
+.excalidraw .boards-toolbar { display: flex; gap: .5rem; }
+.excalidraw .boards-search {
+  display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; height: 2.25rem; padding: 0 .5rem 0 .625rem;
+  box-sizing: border-box; border: 1px solid var(--default-border-color); border-radius: var(--border-radius-lg);
+  background: var(--input-bg-color, var(--island-bg-color)); color: var(--color-gray-50, #868e96);
+}
+.excalidraw .boards-search:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-light); }
+.excalidraw .boards-search input {
+  flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent;
+  font: 400 .875rem var(--ui-font); color: var(--color-on-surface);
+}
+.excalidraw .boards-search input::placeholder { color: var(--color-gray-50, #868e96); }
+.excalidraw .boards-search-clear {
+  display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: .375rem;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.excalidraw .boards-search-clear:hover { background: var(--button-hover-bg); color: var(--color-on-surface); }
+.excalidraw .boards-button {
+  border-color: var(--default-border-color); background: var(--island-bg-color); color: var(--color-on-surface);
+  padding: 0 .75rem;
+}
+.excalidraw .boards-button:hover { background: var(--button-hover-bg); }
+.excalidraw .boards-button--primary { background: var(--color-primary); border-color: transparent; color: var(--color-surface-lowest, #fff); }
+.excalidraw .boards-button--primary:hover { background: var(--color-primary-darker); }
+
+.excalidraw .boards-collections { display: flex; flex-wrap: wrap; gap: .375rem; }
+.excalidraw .boards-chip {
+  display: inline-flex; align-items: center; gap: .25rem; height: 1.75rem; padding: 0 .625rem; box-sizing: border-box;
+  border: 1px solid var(--default-border-color); border-radius: 999px; cursor: pointer;
+  font: 500 .8125rem var(--ui-font); color: var(--color-on-surface); background: transparent; white-space: nowrap;
+}
+.excalidraw .boards-chip:hover { background: var(--button-hover-bg); }
+.excalidraw .boards-chip[aria-pressed=true] {
+  background: var(--color-primary-light); border-color: transparent; color: var(--color-on-primary-container, var(--color-primary-darkest));
+}
+.excalidraw .boards-chip--add { width: 1.75rem; padding: 0; justify-content: center; color: var(--color-gray-60, #6b6b75); }
+.excalidraw .boards-chip--input {
+  width: 9rem; cursor: text; outline: 0; border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-light);
+  background: var(--island-bg-color);
+}
+
+.excalidraw .boards-list {
+  list-style: none; margin: 0 -.75rem; padding: 0 .5rem; flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.excalidraw .boards-item { position: relative; display: flex; align-items: center; border-radius: var(--border-radius-lg); }
+.excalidraw .boards-item:hover { background: var(--button-hover-bg); }
+.excalidraw .boards-item[data-active=true] { background: var(--color-primary-light); }
+.excalidraw .boards-open {
+  display: flex; align-items: center; gap: .75rem; flex: 1; min-width: 0; padding: .375rem .5rem; box-sizing: border-box;
+  border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--border-radius-lg);
+  font-family: var(--ui-font);
+}
+.excalidraw .boards-open:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.excalidraw .boards-thumb {
+  flex: none; display: grid; place-items: center; width: 4.5rem; height: 3rem; overflow: hidden;
+  border-radius: .375rem; background: #fff; box-shadow: 0 0 0 1px var(--default-border-color);
+}
+.excalidraw .boards-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.excalidraw.theme--dark .boards-thumb { background: #121212; }
+.excalidraw.theme--dark .boards-thumb img { filter: invert(93%) hue-rotate(180deg); }
+.excalidraw .boards-thumb-empty {
+  font: 400 1.375rem Excalifont, Virgil, cursive; color: var(--color-primary);
+}
+.excalidraw .boards-meta { display: grid; gap: .125rem; min-width: 0; }
+.excalidraw .boards-meta strong {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; font-weight: 600;
+}
+.excalidraw .boards-meta small { font-size: .75rem; color: var(--color-gray-60, #6b6b75); }
+.excalidraw.theme--dark .boards-meta small { color: var(--color-gray-40, #a0a0a8); }
+.excalidraw .boards-inline-name {
+  width: 100%; min-width: 0; height: 1.625rem; padding: 0 .375rem; box-sizing: border-box; margin-left: -.375rem;
+  border: 1px solid var(--color-primary); border-radius: .375rem; outline: 0; background: var(--island-bg-color);
+  font: 600 .875rem var(--ui-font); color: var(--color-on-surface);
+}
+.excalidraw .boards-more {
+  display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; margin-right: .25rem; padding: 0;
+  border: 0; border-radius: .5rem; background: transparent; color: var(--color-gray-60, #6b6b75); cursor: pointer;
+  opacity: 0; transition: opacity .1s;
+}
+.excalidraw .boards-item:hover .boards-more, .excalidraw .boards-more:focus-visible,
+.excalidraw .boards-more[aria-expanded=true], .excalidraw .boards-item[data-active=true] .boards-more { opacity: 1; }
+.excalidraw .boards-more:hover, .excalidraw .boards-more[aria-expanded=true] { background: var(--island-bg-color); color: var(--color-on-surface); }
+@media (hover: none) { .excalidraw .boards-more { opacity: 1; } }
+.excalidraw .boards-empty { margin: .5rem 0; font-size: .875rem; color: var(--color-gray-60, #6b6b75); text-align: center; }
+.excalidraw .boards-footer {
+  display: grid; gap: .5rem; padding: .75rem 0; border-top: 1px solid var(--sidebar-border-color, var(--default-border-color));
+}
+.excalidraw .boards-footer .boards-button { width: 100%; }
+.excalidraw .boards-footer small { text-align: center; font-size: .75rem; color: var(--color-gray-50, #868e96); }
+
+/* Board options menu (mirrors Excalidraw's dropdown menu). */
+.excalidraw .boards-menu {
+  position: fixed; z-index: var(--zIndex-popup, 50); min-width: 12rem; max-height: 60vh; overflow-y: auto;
+  padding: .5rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;
+  border-radius: var(--border-radius-lg); background: var(--island-bg-color);
+  box-shadow: var(--shadow-island); font-family: var(--ui-font);
+}
+.excalidraw.theme--dark .boards-menu { box-shadow: var(--shadow-island), 0 0 0 1px rgb(0 0 0 / .15); }
+.excalidraw .boards-menu button {
+  display: flex; align-items: center; gap: .625rem; height: 2rem; padding: 0 .5rem; border: 0; border-radius: var(--border-radius-md, .375rem);
+  background: transparent; font: 400 .875rem var(--ui-font); color: var(--color-on-surface); text-align: left; cursor: pointer;
+}
+.excalidraw .boards-menu button:hover, .excalidraw .boards-menu button:focus-visible { background: var(--button-hover-bg); outline: 0; }
+.excalidraw .boards-menu button.is-danger { color: var(--color-danger-text, #db6965); }
+.excalidraw .boards-menu hr { width: 100%; height: 1px; margin: .375rem 0; border: 0; background: var(--default-border-color); }
+.excalidraw .boards-menu-label { padding: .5rem .5rem .25rem; font-size: .75rem; color: var(--color-gray-50, #868e96); }
+.excalidraw .boards-menu-check { display: grid; place-items: center; width: 1rem; color: var(--color-primary); }
+
+/* ---------- Presentation ---------- */
+.excalidraw .workspace-exit-presentation {
+  display: inline-flex; align-items: center; gap: .4rem; height: var(--lg-button-size, 2.25rem); padding: 0 .875rem;
+  border: 0; border-radius: var(--border-radius-lg); cursor: pointer;
+  background: var(--island-bg-color); box-shadow: var(--shadow-island);
+  font: 600 .875rem var(--ui-font); color: var(--color-on-surface);
+}
+.excalidraw .workspace-exit-presentation:hover { background: var(--button-hover-bg); }
+.excalidraw .workspace-top-right { display: flex; gap: .5rem; align-items: center; }

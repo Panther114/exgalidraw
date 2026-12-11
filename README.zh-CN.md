@@ -2,9 +2,12 @@
 
 [English](./README.md)
 
-- 使用左上角的三横线菜单新建画布、切换画布，或打开画布图库。也可以按 `Ctrl+Alt+Left` 或 `Ctrl+Alt+Right` 切换近期打开的画布。macOS 可使用 `Control+Option` 或 `Command+Option`。
-- 右键单独的文本框，选择 **Convert to code block**。双击代码块即可在画布中编辑，按 Escape 或点击外部区域结束。在选中对象的属性面板中可以设置语言、主题和行号，行号默认开启。
-- 选中形状、线条、箭头或手绘笔迹后，在现有的 **Stroke width** 控件中输入精确线宽。在 **Settings** 中上传自定义字体后，重新加载即可应用。
+- 通过右上角的按钮、三横线菜单或欢迎页打开 **Boards** 侧边栏。侧边栏以缩略图列出所有画板，支持搜索和分组，并可固定在画布旁。画板菜单（**•••**）提供重命名、复制、分组设置和删除。
+- 点击左上角的画板名称，或在侧边栏中双击名称，即可重命名画板。按 `Ctrl+Alt+Left` 或 `Ctrl+Alt+Right` 切换近期打开的画板。macOS 可使用 `Control+Option` 或 `Command+Option`。
+- 通过工具栏中的代码工具、`Alt+C`、画布右键菜单或命令面板插入代码块。以 Markdown 代码围栏（如 ` ```python `）开头的文本框会自动转换为代码块；右键菜单中的 **Convert to code block** 可转换任意单独的文本框。
+- 双击代码块即可在画布中编辑。编辑器会在 `:` 和左括号后自动缩进，`Tab` 与 `Shift+Tab` 可缩进或取消缩进所选行，`Ctrl+/` 可切换注释。按 `Escape`、`Ctrl+Enter` 或点击外部区域结束编辑。在选中对象的属性面板中可以设置语言（17 种语言及纯文本）、代码样式（跟随画布主题、始终浅色或始终深色）和行号。
+- 选中形状、线条、箭头或手绘笔迹后，拖动 **Stroke width** 滑块或输入精确的像素线宽。在 **Custom fonts…** 中上传自定义字体后，重新加载即可应用。
+- 创建框架作为幻灯片，点击 **Edit Slides** 调整顺序，点击 **Present** 后用方向键切换。**Export** 提供 PNG、SVG、PDF、兼容的 Excalidraw 绘图和工作区备份。主菜单中的 **Preferences** 可选择浅色、深色或跟随系统主题。
 
 ## 上游项目 Excali Local
 

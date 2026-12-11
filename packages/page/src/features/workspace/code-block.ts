@@ -5,56 +5,159 @@ import hljs from "highlight.js/lib/core";
 import python from "highlight.js/lib/languages/python";
 import javascript from "highlight.js/lib/languages/javascript";
 import typescript from "highlight.js/lib/languages/typescript";
+import java from "highlight.js/lib/languages/java";
+import c from "highlight.js/lib/languages/c";
+import cpp from "highlight.js/lib/languages/cpp";
+import csharp from "highlight.js/lib/languages/csharp";
+import go from "highlight.js/lib/languages/go";
+import rust from "highlight.js/lib/languages/rust";
+import r from "highlight.js/lib/languages/r";
 import sql from "highlight.js/lib/languages/sql";
 import bash from "highlight.js/lib/languages/bash";
 import json from "highlight.js/lib/languages/json";
+import yaml from "highlight.js/lib/languages/yaml";
 import xml from "highlight.js/lib/languages/xml";
 import css from "highlight.js/lib/languages/css";
+import markdown from "highlight.js/lib/languages/markdown";
 
-const grammars = { python, javascript, typescript, sql, bash, json, html: xml, css };
+const grammars = {
+  python, javascript, typescript, java, c, cpp, csharp, go, rust, r, sql, bash, json, yaml, html: xml, css, markdown,
+};
 for (const [language, grammar] of Object.entries(grammars)) {
   hljs.registerLanguage(language, grammar);
 }
 
 export const languages = {
-  python: "Python", javascript: "JavaScript", typescript: "TypeScript",
-  sql: "SQL", bash: "Bash", json: "JSON", html: "HTML", css: "CSS", text: "Plain text",
+  python: "Python", javascript: "JavaScript", typescript: "TypeScript", java: "Java", c: "C", cpp: "C++",
+  csharp: "C#", go: "Go", rust: "Rust", r: "R", sql: "SQL", bash: "Shell", json: "JSON", yaml: "YAML",
+  html: "HTML", css: "CSS", markdown: "Markdown", text: "Plain text",
 };
+
+/** Short names accepted after a ``` fence, mapped to a supported language. */
+const ALIASES: Record<string, keyof typeof languages> = {
+  py: "python", python3: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript",
+  "c++": "cpp", cc: "cpp", cs: "csharp", golang: "go", rs: "rust", sh: "bash", shell: "bash", zsh: "bash",
+  yml: "yaml", xml: "html", md: "markdown", txt: "text", plain: "text", plaintext: "text",
+};
+
+export function resolveLanguage(name: string): keyof typeof languages | undefined {
+  const key = name.trim().toLowerCase();
+  if (Object.hasOwn(languages, key)) return key as keyof typeof languages;
+  return ALIASES[key];
+}
 
 export type CodeBlock = {
   source: string;
   language: keyof typeof languages;
-  theme: "light" | "dark";
+  /** "auto" follows the canvas theme (Excalidraw inverts SVG images in dark mode); the others are fixed. */
+  theme: "auto" | "light" | "dark";
   lineNumbers: boolean;
 };
 
+/*
+ * Excalidraw applies its dark-mode filter to images whose file mimeType is
+ * exactly "image/svg+xml". Fixed-theme blocks carry the same SVG under a MIME
+ * type with a charset parameter, which renders identically but is not inverted.
+ */
+export const ADAPTIVE_SVG = "image/svg+xml";
+const FIXED_SVG = "image/svg+xml;charset=utf-8";
+
+const paletteIndex = (theme: CodeBlock["theme"]) => theme === "dark" ? 1 : 0;
+export const surfaceFor = (theme: CodeBlock["theme"]) => CODE_SURFACES[theme === "dark" ? "dark" : "light"];
+
+export const CODE_FONT_STACK =
+  '"Cascadia Code", "Cascadia Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace';
 export const CODE_FONT_SIZE = 14;
-export const CODE_LINE_HEIGHT = 21;
-export const CODE_PADDING = 10;
+export const CODE_LINE_HEIGHT = 22;
+export const CODE_PADDING_X = 16;
+export const CODE_PADDING_Y = 12;
+export const CODE_GUTTER_GAP = 14;
+export const CODE_RADIUS = 10;
+
+/*
+ * Palettes follow the Atom One Light and One Dark schemes: saturated, clearly
+ * separated hues for keywords, strings, numbers, functions and types, with
+ * comments de-emphasized. Contrast against the block background is >= 4.5:1
+ * for body text and >= 3:1 for comments.
+ */
 export const CODE_SURFACES = {
-  light: { background: "#f6f8fa", border: "#d0d7de", gutter: "#57606a" },
-  dark: { background: "#161b22", border: "#30363d", gutter: "#9da7b3" },
+  light: { background: "#fafafa", border: "#e3e4e8", gutter: "#a0a1a7", divider: "#ececef", caret: "#526fff", selection: "#526fff33" },
+  dark: { background: "#282c34", border: "#3a3f4b", gutter: "#636d83", divider: "#333842", caret: "#528bff", selection: "#528bff44" },
 };
 
-type Token = { text: string; syntax: string };
-const TOKEN_COLORS: Record<string, [string, string]> = {
-  keyword: ["#754bb4", "#c7a7f8"], built_in: ["#7c5100", "#ffd687"],
-  string: ["#096d50", "#83dab5"], number: ["#a33c29", "#ffac91"],
-  comment: ["#586779", "#a7b6ca"], title: ["#11579c", "#8fcaff"],
-  literal: ["#a33c29", "#ffac91"], attr: ["#11579c", "#8fcaff"],
-  meta: ["#7c5100", "#ffd687"], type: ["#11579c", "#8fcaff"],
-  variable: ["#95366b", "#f6abd3"], default: ["#263247", "#e5ecfa"],
+type Style = { color: [string, string]; italic?: boolean; bold?: boolean };
+const PALETTE: Record<string, Style> = {
+  default: { color: ["#383a42", "#abb2bf"] },
+  keyword: { color: ["#a626a4", "#c678dd"] },
+  doctag: { color: ["#a626a4", "#c678dd"] },
+  "built_in": { color: ["#c18401", "#e5c07b"] },
+  type: { color: ["#c18401", "#e5c07b"] },
+  "title.class": { color: ["#c18401", "#e5c07b"] },
+  "title.class.inherited": { color: ["#c18401", "#e5c07b"] },
+  literal: { color: ["#0184bb", "#56b6c2"] },
+  number: { color: ["#986801", "#d19a66"] },
+  string: { color: ["#50a14f", "#98c379"] },
+  regexp: { color: ["#50a14f", "#98c379"] },
+  "char.escape": { color: ["#0184bb", "#56b6c2"] },
+  subst: { color: ["#e45649", "#e06c75"] },
+  comment: { color: ["#a0a1a7", "#7f848e"], italic: true },
+  quote: { color: ["#a0a1a7", "#7f848e"], italic: true },
+  title: { color: ["#4078f2", "#61afef"] },
+  "title.function": { color: ["#4078f2", "#61afef"] },
+  "title.function.invoke": { color: ["#4078f2", "#61afef"] },
+  params: { color: ["#383a42", "#abb2bf"] },
+  attr: { color: ["#986801", "#d19a66"] },
+  attribute: { color: ["#50a14f", "#98c379"] },
+  property: { color: ["#e45649", "#e06c75"] },
+  variable: { color: ["#e45649", "#e06c75"] },
+  "variable.language": { color: ["#e45649", "#e06c75"], italic: true },
+  "variable.constant": { color: ["#986801", "#d19a66"] },
+  "template-variable": { color: ["#e45649", "#e06c75"] },
+  meta: { color: ["#4078f2", "#61afef"] },
+  "meta.keyword": { color: ["#a626a4", "#c678dd"] },
+  "meta.string": { color: ["#50a14f", "#98c379"] },
+  operator: { color: ["#0184bb", "#56b6c2"] },
+  punctuation: { color: ["#383a42", "#abb2bf"] },
+  symbol: { color: ["#0184bb", "#56b6c2"] },
+  bullet: { color: ["#4078f2", "#61afef"] },
+  link: { color: ["#4078f2", "#61afef"] },
+  tag: { color: ["#e45649", "#e06c75"] },
+  name: { color: ["#e45649", "#e06c75"] },
+  "selector-tag": { color: ["#e45649", "#e06c75"] },
+  "selector-class": { color: ["#986801", "#d19a66"] },
+  "selector-id": { color: ["#4078f2", "#61afef"] },
+  "selector-pseudo": { color: ["#0184bb", "#56b6c2"] },
+  section: { color: ["#e45649", "#e06c75"], bold: true },
+  strong: { color: ["#986801", "#d19a66"], bold: true },
+  emphasis: { color: ["#a626a4", "#c678dd"], italic: true },
+  addition: { color: ["#50a14f", "#98c379"] },
+  deletion: { color: ["#e45649", "#e06c75"] },
 };
+
+export type Token = { text: string; syntax: string };
+
+function tokenStyle(token: Token): Style {
+  let key = token.syntax;
+  // "title.function.invoke" → "title.function" → "title" until a style matches.
+  while (key && !PALETTE[key]) key = key.includes(".") ? key.slice(0, key.lastIndexOf(".")) : "";
+  return PALETTE[key] ?? PALETTE.default;
+}
 
 export function tokenColor(token: Token, theme: CodeBlock["theme"]) {
-  return (TOKEN_COLORS[token.syntax] ?? TOKEN_COLORS.default)[theme === "dark" ? 1 : 0];
+  return tokenStyle(token).color[paletteIndex(theme)];
+}
+
+export function tokenFontStyle(token: Token) {
+  const style = tokenStyle(token);
+  return { fontStyle: style.italic ? "italic" : undefined, fontWeight: style.bold ? 700 : undefined };
 }
 
 export function getCode(element: ExcalidrawElement): CodeBlock | undefined {
   const code = element.type === "image" ? element.customData?.exgalidrawCode : undefined;
   if (code && typeof code.source === "string" && Object.hasOwn(languages, code.language)) {
     return {
-      source: code.source, language: code.language, theme: code.theme === "dark" ? "dark" : "light",
+      source: code.source, language: code.language,
+      theme: code.theme === "dark" || code.theme === "light" ? code.theme : "auto",
       lineNumbers: code.lineNumbers !== false,
     };
   }
@@ -70,13 +173,32 @@ export function codeTokens(code: CodeBlock): Token[] {
       tokens.push({ text: node.textContent ?? "", syntax: inherited });
       return;
     }
-    const syntax = node instanceof Element
-      ? [...node.classList].find((name) => name.startsWith("hljs-"))?.slice(5) ?? inherited
-      : inherited;
+    let syntax = inherited;
+    if (node instanceof Element) {
+      const scope = [...node.classList].find((name) => name.startsWith("hljs-"));
+      if (scope) {
+        // highlight.js marks sub-scopes with trailing underscores: "hljs-title function_".
+        const modifiers = [...node.classList].filter((name) => name.endsWith("_")).map((name) => name.slice(0, -1));
+        syntax = [scope.slice(5), ...modifiers].join(".");
+      }
+    }
     node.childNodes.forEach((child) => visit(child, syntax));
   };
   visit(document.body, "default");
   return tokens;
+}
+
+/**
+ * Parses a Markdown-style fence typed into a text element ("```py" on the
+ * first line). Returns the language and body, or undefined if the text is not
+ * a fence.
+ */
+export function parseFence(text: string): { language: CodeBlock["language"]; source: string } | undefined {
+  const match = /^```([^\n`]*)\n?([\s\S]*?)\n?(?:```\s*)?$/.exec(text.trimStart());
+  if (!match) return;
+  const language = match[1].trim() ? resolveLanguage(match[1]) : "python";
+  if (!language) return;
+  return { language, source: match[2] };
 }
 
 export function toPlainText(element: ExcalidrawElement, source: string) {
@@ -87,10 +209,11 @@ export function toPlainText(element: ExcalidrawElement, source: string) {
   }], { regenerateIds: false });
   const customData: Record<string, unknown> = { ...element.customData };
   delete customData.exgalidrawCode;
+  delete customData.exgalidrawCodeWidth;
   return { ...text, originalText: source, index: element.index, version: element.version + 1, customData };
 }
 
-function expandTabs(line: string) {
+export function expandTabs(line: string) {
   let column = 0;
   return Array.from(line, (character) => {
     if (character === "\t") {
@@ -103,71 +226,156 @@ function expandTabs(line: string) {
   }).join("");
 }
 
-export function codeMetrics(code: CodeBlock, font: string) {
-  const context = document.createElement("canvas").getContext("2d")!;
-  context.font = `${CODE_FONT_SIZE}px ${font}`;
-  const lines = code.source.split(/\r\n?|\n/);
-  const gutter = code.lineNumbers ? Math.ceil(context.measureText("0".repeat(String(lines.length).length)).width) + 20 : 0;
-  const contentWidth = lines.reduce((longest, line) => Math.max(longest, context.measureText(expandTabs(line)).width), 0);
-  return { width: Math.ceil(Math.max(100, gutter + contentWidth + CODE_PADDING * 2)),
-    height: CODE_PADDING * 2 + lines.length * CODE_LINE_HEIGHT, gutter };
+let measureContext: CanvasRenderingContext2D | undefined;
+function measure(font: string) {
+  measureContext ??= document.createElement("canvas").getContext("2d")!;
+  measureContext.font = `${CODE_FONT_SIZE}px ${font}`;
+  return measureContext;
 }
 
-export function renderCode(element: ExcalidrawElement, code: CodeBlock, font = "monospace") {
-  if (code.source.length > 40_000) throw new Error("Split this snippet into smaller code blocks.");
+export function codeMetrics(code: CodeBlock, font: string) {
+  const context = measure(font);
+  const lines = code.source.split(/\r\n?|\n/);
+  const digits = context.measureText("0".repeat(Math.max(2, String(lines.length).length))).width;
+  // Gutter: numbers right-aligned before a divider; code starts after a gap.
+  const gutter = code.lineNumbers ? Math.ceil(CODE_PADDING_X * .75 + digits + CODE_GUTTER_GAP) : 0;
+  const origin = code.lineNumbers ? gutter + CODE_GUTTER_GAP : CODE_PADDING_X;
+  const contentWidth = lines.reduce((longest, line) => Math.max(longest, context.measureText(expandTabs(line)).width), 0);
+  return {
+    width: Math.ceil(Math.max(160, origin + contentWidth + CODE_PADDING_X)),
+    height: CODE_PADDING_Y * 2 + lines.length * CODE_LINE_HEIGHT,
+    gutter,
+    origin,
+  };
+}
+
+function splitLines(code: CodeBlock) {
   const lines: Token[][] = [[]];
   for (const token of codeTokens(code)) {
     token.text.replace(/\r\n?/g, "\n").split("\n").forEach((text, index) => {
       if (index) lines.push([]);
-      lines.at(-1)!.push({ ...token, text });
+      if (text) lines.at(-1)!.push({ ...token, text });
     });
   }
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d")!;
-  const fontStyle = `${CODE_FONT_SIZE}px ${font}`;
-  const { width, height, gutter } = codeMetrics(code, font);
-  const surface = CODE_SURFACES[code.theme];
+  return lines;
+}
+
+const escapeXml = (text: string) => text.replace(/[&<>"]/g, (character) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]!);
+
+function toBase64(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Renders a code block as a vector SVG so it stays sharp at every zoom level.
+ * SVG images cannot use fonts registered in the document, so this path is used
+ * only with the system monospace stack.
+ */
+function renderSvg(code: CodeBlock, font: string) {
+  const { width, height, gutter, origin } = codeMetrics(code, font);
+  const surface = surfaceFor(code.theme);
+  const lines = splitLines(code);
+  const rows = lines.map((line, index) => {
+    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT;
+    let consumed = "";
+    const spans = line.map((token) => {
+      const prefix = expandTabs(consumed).length;
+      consumed += token.text;
+      const text = expandTabs(consumed).slice(prefix);
+      const style = tokenStyle(token);
+      // Spaces become no-break spaces: SVG text collapses runs of ordinary spaces.
+      return `<tspan fill="${tokenColor(token, code.theme)}"${style.italic ? ' font-style="italic"' : ""}${style.bold ? ' font-weight="700"' : ""}>${escapeXml(text).replace(/ /g, "\u00a0")}</tspan>`;
+    }).join("");
+    const number = code.lineNumbers
+      ? `<text x="${gutter - CODE_GUTTER_GAP * .7}" y="${y}" text-anchor="end" fill="${surface.gutter}">${index + 1}</text>`
+      : "";
+    return `${number}<text x="${origin}" y="${y}">${spans}</text>`;
+  }).join("");
+  const divider = code.lineNumbers
+    ? `<line x1="${gutter}" y1="0" x2="${gutter}" y2="${height}" stroke="${surface.divider}"/>`
+    : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="${CODE_RADIUS}" fill="${surface.background}" stroke="${surface.border}"/>` +
+    divider +
+    `<g font-family="${escapeXml(font)}" font-size="${CODE_FONT_SIZE}" dominant-baseline="central" style="font-variant-ligatures:none">${rows}</g></svg>`;
+  return {
+    width, height, dataURL: `data:image/svg+xml;base64,${toBase64(svg)}`,
+    mimeType: code.theme === "auto" ? ADAPTIVE_SVG : FIXED_SVG,
+  };
+}
+
+/** Raster fallback for custom code fonts, which only the document can load. */
+function renderPng(code: CodeBlock, font: string) {
+  const { width, height, gutter, origin } = codeMetrics(code, font);
+  const surface = surfaceFor(code.theme);
   if (width > 8192 || height > 8192 || width * height > 8_000_000) {
     throw new Error("This snippet is too large for one canvas block. Split it into smaller blocks.");
   }
-  const scale = Math.min(2, 8192 / width, 8192 / height, Math.sqrt(16_000_000 / (width * height)));
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  const scale = Math.min(3, 8192 / width, 8192 / height, Math.sqrt(24_000_000 / (width * height)));
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
   ctx.scale(scale, scale);
   ctx.beginPath();
-  ctx.roundRect(.5, .5, width - 1, height - 1, 8);
+  ctx.roundRect(.5, .5, width - 1, height - 1, CODE_RADIUS);
   ctx.fillStyle = surface.background;
   ctx.fill();
   ctx.strokeStyle = surface.border;
   ctx.stroke();
-  ctx.font = fontStyle;
+  if (code.lineNumbers) {
+    ctx.beginPath();
+    ctx.moveTo(gutter + .5, 1);
+    ctx.lineTo(gutter + .5, height - 1);
+    ctx.strokeStyle = surface.divider;
+    ctx.stroke();
+  }
   ctx.textBaseline = "middle";
-  lines.forEach((line, index) => {
-    const y = CODE_PADDING + (index + .5) * CODE_LINE_HEIGHT;
+  splitLines(code).forEach((line, index) => {
+    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT;
     if (code.lineNumbers) {
+      ctx.font = `${CODE_FONT_SIZE}px ${font}`;
       ctx.textAlign = "right";
       ctx.fillStyle = surface.gutter;
-      ctx.fillText(String(index + 1), gutter - 8, y);
+      ctx.fillText(String(index + 1), gutter - CODE_GUTTER_GAP * .7, y);
       ctx.textAlign = "left";
     }
-    const origin = gutter + CODE_PADDING;
     let consumed = "";
     for (const token of line) {
+      const style = tokenStyle(token);
+      ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "700 " : ""}${CODE_FONT_SIZE}px ${font}`;
       ctx.fillStyle = tokenColor(token, code.theme);
       const prefix = expandTabs(consumed);
       consumed += token.text;
-      ctx.fillText(expandTabs(consumed).slice(prefix.length), origin + ctx.measureText(prefix).width, y);
+      ctx.fillText(expandTabs(consumed).slice(prefix.length), origin + measure(font).measureText(prefix).width, y);
     }
   });
+  return { width, height, dataURL: canvas.toDataURL("image/png"), mimeType: "image/png" as const };
+}
+
+export function renderCode(element: ExcalidrawElement, code: CodeBlock, font = CODE_FONT_STACK) {
+  if (code.source.length > 60_000) throw new Error("Split this snippet into smaller code blocks.");
+  const rendered = font === CODE_FONT_STACK ? renderSvg(code, font) : renderPng(code, font);
+  // Keep any resize the user applied: the new block uses the previous scale.
+  const previousNatural = element.customData?.exgalidrawCodeWidth;
+  const scale = getCode(element) && typeof previousNatural === "number" && previousNatural > 0
+    ? element.width / previousNatural : 1;
   const fileId = crypto.randomUUID() as FileId;
   const file: BinaryFileData = {
     id: fileId,
-    dataURL: canvas.toDataURL("image/png") as BinaryFileData["dataURL"],
-    mimeType: "image/png",
+    dataURL: rendered.dataURL as BinaryFileData["dataURL"],
+    mimeType: rendered.mimeType as BinaryFileData["mimeType"],
     created: Date.now(),
   };
   const [image] = convertToExcalidrawElements([{
-    id: element.id, type: "image", x: element.x, y: element.y, width, height,
+    id: element.id, type: "image", x: element.x, y: element.y,
+    width: rendered.width * scale, height: rendered.height * scale,
     angle: element.angle, groupIds: [...element.groupIds], frameId: element.frameId,
     locked: element.locked, fileId, status: "saved",
   }], { regenerateIds: false });
@@ -175,7 +383,7 @@ export function renderCode(element: ExcalidrawElement, code: CodeBlock, font = "
     file,
     image: {
       ...image, index: element.index, version: element.version + 1,
-      customData: { ...element.customData, exgalidrawCode: code },
+      customData: { ...element.customData, exgalidrawCode: code, exgalidrawCodeWidth: rendered.width },
     },
   };
 }

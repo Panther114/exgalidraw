@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react";
+import {
+  useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type MouseEvent, type ReactNode, type Ref,
+} from "react";
 import { createPortal } from "react-dom";
 import {
-  CaptureUpdateAction, Excalidraw, Footer, MainMenu, restoreElements,
+  CaptureUpdateAction, CommandPalette, Excalidraw, Footer, getSceneVersion, MainMenu, restoreElements, Sidebar,
   viewportCoordsToSceneCoords, WelcomeScreen,
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
 import { useSetAtom } from "jotai";
+import type { ThemePreference } from "./use-workspace-theme";
 import { toast } from "sonner";
-import { IconFolderOpen, IconPresentation, IconPresentationOff } from "@tabler/icons-react";
+import {
+  IconBooks, IconCode, IconFolderOpen, IconLayoutGrid, IconPlus, IconPresentation, IconPresentationOff,
+} from "@tabler/icons-react";
 import SlideNavbar from "../editor/components/slide-navbar";
 import SlideNavigation from "../editor/components/slide-navigation";
 import { useSlide } from "../editor/hooks/use-slide";
@@ -17,7 +23,9 @@ import { showSlideQuickNavAtom, slideIdOrderListRef } from "../editor/store/pres
 import { orderAttributeLabel } from "../editor/type";
 import { KeyForLibraryItems, getLocalStorage, setLocalStorage } from "../editor/utils/local";
 import type { Drawing } from "../editor/utils/indexdb";
-import { getCode, renderCode, toPlainText, type CodeBlock } from "./code-block";
+import { BrandLogo } from "./brand";
+import { InlineName } from "./boards-panel";
+import { getCode, parseFence, renderCode, toPlainText, type CodeBlock } from "./code-block";
 import { CodeEditor, CodeProperties } from "./code-editor";
 import { useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
@@ -28,54 +36,137 @@ export interface CanvasHandle {
   snapshot: () => ReturnType<typeof canvasContent> | undefined;
 }
 
+export const BOARDS_SIDEBAR = "boards";
+const LANGUAGE_KEY = "exgalidraw-code-language";
+const MIN_STROKE = .25;
+const MAX_STROKE = 32;
+
 function strokeElement(element: ExcalidrawElement) {
   return element.type === "rectangle" || element.type === "diamond" || element.type === "ellipse" ||
     element.type === "line" || element.type === "arrow" || element.type === "freedraw";
 }
 
+// The slider is quadratic so that the common 0.5–6 px range gets most of its travel.
+const toSlider = (width: number) => Math.round(Math.sqrt((width - MIN_STROKE) / (MAX_STROKE - MIN_STROKE)) * 1000);
+const fromSlider = (position: number) => {
+  const width = MIN_STROKE + (MAX_STROKE - MIN_STROKE) * (position / 1000) ** 2;
+  return width < 4 ? Math.round(width * 4) / 4 : width < 10 ? Math.round(width * 2) / 2 : Math.round(width);
+};
+
 function StrokeWidth({ value, commit }: { value: number | null; commit: (width: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const submit = (raw: string) => {
     const width = Number(raw);
-    if (raw.trim() && Number.isFinite(width)) commit(Math.min(32, Math.max(.25, width)));
+    if (raw.trim() && Number.isFinite(width)) commit(Math.min(MAX_STROKE, Math.max(MIN_STROKE, width)));
     setDraft(null);
   };
+  const shown = draft ?? (value === null ? "" : String(value));
+  const position = toSlider(Number(shown) || value || 2);
+  const percent = position / 10;
   return <div className="stroke-width">
-    <div>
-      <input aria-label="Stroke width slider" type="range" min=".25" max="32" step=".25"
-        value={draft ?? value ?? 2}
-        onChange={(event) => setDraft(event.target.value)}
-        onPointerUp={(event) => submit(event.currentTarget.value)}
-        onKeyUp={(event) => { if (draft !== null) submit(event.currentTarget.value); }}
-        onBlur={() => { if (draft !== null) submit(draft); }} />
-      <input id="stroke-width-number" aria-label="Stroke width in pixels" type="number" min=".25" max="32"
-        step="any" placeholder="Mixed" value={draft ?? value ?? ""}
+    <input aria-label="Stroke width slider" type="range" min="0" max="1000" step="1" className="range-input"
+      value={position}
+      style={{ background: `linear-gradient(to right, var(--color-slider-track) 0%, var(--color-slider-track) ${percent}%, var(--button-bg) ${percent}%, var(--button-bg) 100%)` }}
+      onChange={(event) => setDraft(String(fromSlider(Number(event.target.value))))}
+      onPointerUp={() => { if (draft !== null) submit(draft); }}
+      onKeyUp={() => { if (draft !== null) submit(draft); }}
+      onBlur={() => { if (draft !== null) submit(draft); }} />
+    <label className="stroke-width-value">
+      <input id="stroke-width-number" aria-label="Stroke width in pixels" type="number" min={MIN_STROKE} max={MAX_STROKE}
+        step="any" placeholder="Mixed" value={shown}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => { if (draft !== null) submit(draft); }}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-    </div>
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter") event.currentTarget.blur();
+        }} />
+      <span aria-hidden>px</span>
+    </label>
+  </div>;
+}
+
+type MenuTarget =
+  | { kind: "canvas"; point: { x: number; y: number } }
+  | { kind: "text" | "code"; element: ExcalidrawElement };
+
+/** Inserts a host node into Excalidraw's DOM and keeps it attached across re-renders. */
+function useHostSlot(enabled: boolean, find: (root: HTMLElement) => { parent: Element; before: Node | null } | null,
+  root: HTMLElement | null, tag = "div", className = "") {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const finder = useEffectEvent(find);
+  useLayoutEffect(() => {
+    if (!enabled || !root) return;
+    const node = document.createElement(tag);
+    node.className = className;
+    let frame = 0;
+    const attach = () => {
+      frame = 0;
+      const place = finder(root);
+      if (!place) {
+        node.remove();
+        setSlot(null);
+        return;
+      }
+      if (node.parentElement !== place.parent || (place.before && node.nextSibling !== place.before)) {
+        place.parent.insertBefore(node, place.before);
+      }
+      setSlot(node);
+    };
+    const observer = new MutationObserver(() => { frame ||= requestAnimationFrame(attach); });
+    observer.observe(root, { childList: true, subtree: true });
+    attach();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      node.remove();
+      setSlot(null);
+    };
+  }, [enabled, root, tag, className]);
+  return slot?.isConnected ? slot : null;
+}
+
+function BoardTitle({ name, rename }: { name: string; rename: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  return <div className="board-title">
+    {editing
+      ? <InlineName className="board-title-input" label="Board name" value={name}
+          commit={(value) => { rename(value); setEditing(false); }} cancel={() => setEditing(false)} />
+      : <button type="button" className="board-title-button" title="Rename board" aria-label={`Board name: ${name}. Rename`}
+          onClick={() => setEditing(true)}>{name}</button>}
   </div>;
 }
 
 export function CanvasEditor({
-  drawing, theme, changeTheme, codeFont, handle, recover, openFile, onSaved, workspaceMenu,
+  drawing, title, theme, themePreference, changeTheme, codeFont, handle, recover, openFile, onSaved,
+  boardMenu, exportMenu, settingsMenu, openBoards,
+  boardsPanel, boardsOpen, boardsDocked, setBoardsDocked, onBoardsToggle, rename, newBoard,
 }: {
   drawing: Drawing;
+  title: string;
   theme: AppState["theme"];
-  changeTheme: (theme: AppState["theme"] | "system") => void;
+  themePreference: ThemePreference;
+  changeTheme: (theme: ThemePreference) => void;
   codeFont: string;
   handle: Ref<CanvasHandle>;
   recover: (copy: boolean, content?: ReturnType<typeof canvasContent>) => void;
   openFile: () => void;
   onSaved: (drawing: Drawing) => void;
-  workspaceMenu: ReactNode;
+  boardMenu: ReactNode;
+  exportMenu: ReactNode;
+  settingsMenu: ReactNode;
+  openBoards: () => void;
+  boardsPanel: ReactNode;
+  boardsOpen: boolean;
+  boardsDocked: boolean;
+  setBoardsDocked: (docked: boolean) => void;
+  onBoardsToggle: (open: boolean) => void;
+  rename: (name: string) => void;
+  newBoard: () => void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
-  const [menuElement, setMenuElement] = useState<ExcalidrawElement | null>(null);
-  const [menuSlot, setMenuSlot] = useState<HTMLLIElement | null>(null);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [editing, edit] = useState<{ element: ExcalidrawElement } | null>(null);
-  const [strokeField, setStrokeField] = useState<HTMLElement | null>(null);
-  const [stylesPanel, setStylesPanel] = useState<HTMLElement | null>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: ExcalidrawElement }>({
     ids: "", width: null, stroke: false,
   });
@@ -86,46 +177,34 @@ export function CanvasEditor({
   const area = useRef<HTMLDivElement>(null);
   const frames = useRef("");
   const interacted = useRef(false);
-  useLayoutEffect(() => {
-    const host = area.current;
-    if (!host) return;
-    const findProperties = () => {
-      setStrokeField(selection.stroke
-        ? host.querySelector('[data-testid="strokeWidth-thin"]')?.closest("fieldset") ?? null
-        : null);
-      setStylesPanel(selection.code
-        ? host.querySelector<HTMLElement>('.properties-content .selected-shape-actions') ??
-          host.querySelector<HTMLElement>('[data-viewport-ui-name="stylesPanel"]:not(.compact-shape-actions-island)')
-        : null);
-    };
-    const observer = new MutationObserver(findProperties);
-    observer.observe(host, { childList: true, subtree: true });
-    findProperties();
-    return () => observer.disconnect();
-  }, [selection.stroke, selection.code?.id]);
-  useLayoutEffect(() => {
-    if (!menuElement || !area.current) return;
-    const host = area.current;
-    let slot: HTMLLIElement | null = null;
-    const findMenu = () => {
-      const list = host.querySelector("ul.context-menu");
-      if (list && list === slot?.parentElement) return;
-      slot?.remove();
-      slot = list ? document.createElement("li") : null;
-      if (slot) {
-        slot.className = "workspace-code-menu-item";
-        list!.prepend(slot);
-      }
-      setMenuSlot(slot);
-    };
-    const observer = new MutationObserver(findMenu);
-    observer.observe(host, { childList: true, subtree: true });
-    findMenu();
-    return () => {
-      observer.disconnect();
-      slot?.remove();
-    };
-  }, [menuElement]);
+  const fences = useRef<ExcalidrawElement[]>([]);
+  const lastChange = useRef<{
+    version: number; count: number; view: string; files?: BinaryFiles;
+    selected?: AppState["selectedElementIds"];
+  }>({ version: -1, count: -1, view: "" });
+  useLayoutEffect(() => setHost(area.current), []);
+
+  const strokeSlot = useHostSlot(selection.stroke && !presentationMode, (root) => {
+    const fieldset = root.querySelector('[data-testid="strokeWidth-thin"]')?.closest("fieldset");
+    return fieldset ? { parent: fieldset, before: null } : null;
+  }, host, "div", "workspace-stroke-slot");
+  const codeSlot = useHostSlot(!!selection.code && !presentationMode, (root) => {
+    const panel = root.querySelector<HTMLElement>(".properties-content .selected-shape-actions") ??
+      root.querySelector<HTMLElement>('[data-viewport-ui-name="stylesPanel"]:not(.compact-shape-actions-island) .panelColumn') ??
+      root.querySelector<HTMLElement>('[data-viewport-ui-name="stylesPanel"]:not(.compact-shape-actions-island)');
+    return panel ? { parent: panel, before: panel.firstChild } : null;
+  }, host, "div", "workspace-code-slot");
+  const menuSlot = useHostSlot(!!menu, (root) => {
+    const list = root.querySelector("ul.context-menu");
+    return list ? { parent: list, before: list.firstChild } : null;
+  }, host, "li", "workspace-menu-items");
+  const toolSlot = useHostSlot(!presentationMode, (root) => {
+    const row = root.querySelector(".App-toolbar .Stack_horizontal");
+    const dividers = row?.querySelectorAll(":scope > .App-toolbar__divider");
+    const divider = dividers?.[dividers.length - 1];
+    return row && divider ? { parent: row, before: divider } : null;
+  }, host, "div", "workspace-code-tool");
+
   useEffect(() => () => {
     slideIdOrderListRef.current = null;
   }, []);
@@ -138,11 +217,13 @@ export function CanvasEditor({
     const appState = JSON.parse(drawing.appState);
     return {
       elements: restoreElements(JSON.parse(drawing.elements), null),
-      appState,
+      appState: { ...appState, ...(boardsOpen ? { openSidebar: { name: BOARDS_SIDEBAR } } : {}) },
       files: JSON.parse(drawing.files),
       libraryItems: getLocalStorage<LibraryItems>(KeyForLibraryItems, []),
       scrollToContent: appState.scrollX === undefined,
     };
+    // The sidebar state is read once when the board opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawing]);
 
   useImperativeHandle(handle, () => ({
@@ -154,29 +235,6 @@ export function CanvasEditor({
       return api ? canvasContent(api.getSceneElements(), api.getAppState(), api.getFiles()) : undefined;
     },
   }), [api, save]);
-
-  const onChange = useCallback((elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles) => {
-    if (!state.isLoading) {
-      if (interacted.current) save.queue(elements, state, files);
-      else save.prime(elements, state, files);
-    }
-    const live = elements.filter((element) => !element.isDeleted);
-    const selected = live.filter((element) => state.selectedElementIds[element.id]);
-    const strokes = selected.filter(strokeElement);
-    const width = strokes.length && strokes.every((element) => element.strokeWidth === strokes[0].strokeWidth)
-      ? strokes[0].strokeWidth : null;
-    const ids = selected.map((element) => element.id).join(" ");
-    const code = selected.length === 1 && getCode(selected[0]) ? selected[0] : undefined;
-    setSelection((old) => old.ids === ids && old.width === width &&
-        old.code?.id === code?.id && old.code?.versionNonce === code?.versionNonce
-      ? old : { ids, width, code, stroke: strokes.length > 0 });
-    const frameKey = live.filter((element) => element.type === "frame" || element.frameId)
-      .map((element) => `${element.id}:${element.versionNonce}`).join(",");
-    if (frameKey !== frames.current) {
-      frames.current = frameKey;
-      updateSlides(live, files);
-    }
-  }, [save.queue, save.prime, updateSlides]);
 
   const updateElement = (element: ExcalidrawElement) => {
     if (!api) return;
@@ -212,13 +270,129 @@ export function CanvasEditor({
     if (!api) return;
     const { image, file } = renderCode(element, code, codeFont);
     api.addFiles([file]);
+    try { localStorage.setItem(LANGUAGE_KEY, code.language); } catch { /* Preference only. */ }
     return updateElement(image as ExcalidrawElement);
   };
+
+  const removeElement = (id: string) => {
+    if (!api) return;
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map((element) => element.id === id
+        ? { ...element, isDeleted: true, version: element.version + 1 } : element),
+      appState: { selectedElementIds: {} },
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  };
+
+  const defaultLanguage = (): CodeBlock["language"] => {
+    try {
+      const saved = localStorage.getItem(LANGUAGE_KEY);
+      if (saved) return saved as CodeBlock["language"];
+    } catch { /* Use the default language. */ }
+    return "python";
+  };
+
+  /** Inserts an empty code block at a scene point (default: near the viewport centre) and opens the editor. */
+  const insertCode = (point?: { x: number; y: number }) => {
+    if (!api || presentationMode) return;
+    interacted.current = true;
+    const state = api.getAppState();
+    const at = point ?? viewportCoordsToSceneCoords({
+      clientX: state.offsetLeft + state.width / 2 - 160 * state.zoom.value,
+      clientY: state.offsetTop + state.height / 2 - 60 * state.zoom.value,
+    }, state);
+    const base = {
+      id: crypto.randomUUID(), type: "image", x: at.x, y: at.y, width: 0, height: 0, angle: 0,
+      groupIds: [], frameId: null, locked: false, index: null, version: 1, customData: undefined,
+    } as unknown as ExcalidrawElement;
+    try {
+      const { image, file } = renderCode(base, {
+        source: "", language: defaultLanguage(), theme: "auto", lineNumbers: true,
+      }, codeFont);
+      api.addFiles([file]);
+      api.updateScene({
+        elements: [...api.getSceneElementsIncludingDeleted(), image as ExcalidrawElement],
+        appState: { selectedElementIds: { [image.id]: true }, selectedGroupIds: {} },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+      api.setActiveTool({ type: "selection" });
+      edit({ element: image as ExcalidrawElement });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not insert a code block.");
+    }
+  };
+
+  /** Converts text typed as a Markdown fence ("```py …") into a code block once editing ends. */
+  const convertFences = useEffectEvent(() => {
+    const pending = fences.current;
+    fences.current = [];
+    for (const element of pending) {
+      if (element.type !== "text") continue;
+      const fence = parseFence(element.originalText ?? element.text);
+      if (!fence) continue;
+      try {
+        updateCode(element, { ...fence, theme: "auto", lineNumbers: true });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not create the code block.");
+      }
+    }
+  });
+
+  const onChange = useCallback((elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles) => {
+    /*
+     * Excalidraw calls onChange for every appState update (pointer, hover,
+     * scroll). Element-derived work only runs when the scene version or the
+     * selection changes, which keeps large scenes responsive.
+     */
+    const version = getSceneVersion(elements);
+    const view = [state.scrollX, state.scrollY, state.zoom.value, state.viewBackgroundColor, state.gridModeEnabled,
+      state.currentItemStrokeColor, state.currentItemBackgroundColor, state.currentItemFontFamily,
+      state.currentItemStrokeWidthKey, state.currentItemFontSize].join();
+    const last = lastChange.current;
+    const sceneChanged = version !== last.version || elements.length !== last.count;
+    const selectionChanged = state.selectedElementIds !== last.selected;
+    if (!state.isLoading && (sceneChanged || view !== last.view || files !== last.files)) {
+      if (interacted.current) save.queue(elements, state, files);
+      else save.prime(elements, state, files);
+    }
+    lastChange.current = { version, count: elements.length, selected: state.selectedElementIds, view, files };
+    if (!sceneChanged && !selectionChanged) return;
+
+    const map = new Map<string, ExcalidrawElement>();
+    let frameKey = "";
+    const fenced: ExcalidrawElement[] = [];
+    for (const element of elements) {
+      if (element.isDeleted) continue;
+      if (state.selectedElementIds[element.id]) map.set(element.id, element);
+      if (element.type === "frame" || element.frameId) frameKey += `${element.id}:${element.versionNonce},`;
+      if (sceneChanged && element.type === "text" && !element.containerId && !element.locked &&
+          element.id !== state.editingTextElement?.id && element.originalText?.trimStart().startsWith("```")) {
+        fenced.push(element);
+      }
+    }
+    if (fenced.length && interacted.current && !state.editingTextElement) {
+      fences.current = fenced;
+      setTimeout(convertFences);
+    }
+    const selected = Object.keys(state.selectedElementIds).flatMap((id) => map.get(id) ?? []);
+    const strokes = selected.filter(strokeElement);
+    const width = strokes.length && strokes.every((element) => element.strokeWidth === strokes[0].strokeWidth)
+      ? strokes[0].strokeWidth : null;
+    const ids = selected.map((element) => element.id).join(" ");
+    const code = selected.length === 1 && getCode(selected[0]) ? selected[0] : undefined;
+    setSelection((old) => old.ids === ids && old.width === width &&
+        old.code?.id === code?.id && old.code?.versionNonce === code?.versionNonce
+      ? old : { ids, width, code, stroke: strokes.length > 0 });
+    if (frameKey !== frames.current) {
+      frames.current = frameKey;
+      updateSlides(elements.filter((element) => !element.isDeleted), files);
+    }
+  }, [save.queue, save.prime, updateSlides]);
 
   const hit = (event: MouseEvent) => {
     if (!api || presentationMode || !(event.target instanceof HTMLCanvasElement)) return;
     const point = viewportCoordsToSceneCoords({ clientX: event.clientX, clientY: event.clientY }, api.getAppState());
-    return api.getSceneElements().findLast((element) => {
+    const element = api.getSceneElements().findLast((element) => {
       const centerX = element.x + element.width / 2;
       const centerY = element.y + element.height / 2;
       const dx = point.x - centerX;
@@ -227,6 +401,7 @@ export function CanvasEditor({
       const y = -dx * Math.sin(element.angle) + dy * Math.cos(element.angle);
       return element.type !== "frame" && Math.abs(x) <= element.width / 2 && Math.abs(y) <= element.height / 2;
     });
+    return { point, element };
   };
 
   const startPresentation = () => {
@@ -247,31 +422,57 @@ export function CanvasEditor({
     };
   }, [presentationMode]);
 
+  const closeMenu = () => {
+    api?.updateScene({ appState: { contextMenu: null } });
+    setMenu(null);
+  };
+  const menuItem = (label: string, action: () => void, shortcut = "") =>
+    <button type="button" className="context-menu-item" role="menuitem" onClick={() => {
+      closeMenu();
+      try { action(); } catch (error) { toast.error(error instanceof Error ? error.message : "The action failed."); }
+    }}>
+      <div className="context-menu-item__label">{label}</div>
+      <kbd className="context-menu-item__shortcut">{shortcut}</kbd>
+    </button>;
+  const menuElement = menu && menu.kind !== "canvas" ? menu.element : null;
+  const menuCode = menuElement && getCode(menuElement);
+
   return <div className="canvas-host" ref={area} data-code-selected={!!selection.code}
     onWheelCapture={() => { interacted.current = true; }}
     onDropCapture={() => { interacted.current = true; }}
     onPasteCapture={() => { interacted.current = true; }}
     onKeyDownCapture={(event) => {
-    interacted.current = true;
-    if (event.key !== "Enter" || !selection.code ||
-        (event.target instanceof Element && event.target.closest("button, input, textarea, dialog, [contenteditable]"))) return;
-    const element = selection.code;
-    if (element) {
-      event.preventDefault();
-      event.stopPropagation();
-      edit({ element });
-    }
-  }} onPointerDownCapture={(event) => {
-    interacted.current = true;
-    if (!(event.target instanceof Element) || !event.target.closest(".context-menu")) setMenuElement(null);
-  }}
+      interacted.current = true;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input, textarea, select, dialog, [contenteditable]")) return;
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyC") {
+        event.preventDefault();
+        event.stopPropagation();
+        insertCode();
+        return;
+      }
+      if (event.key === "Enter" && selection.code && !target?.closest("button")) {
+        event.preventDefault();
+        event.stopPropagation();
+        edit({ element: selection.code });
+      }
+    }}
+    onPointerDownCapture={(event) => {
+      interacted.current = true;
+      if (!(event.target instanceof Element) || !event.target.closest(".context-menu")) setMenu(null);
+    }}
     onContextMenuCapture={(event) => {
-      const element = hit(event);
-      setMenuElement(element && !element.locked &&
-        ((element.type === "text" && !element.containerId) || getCode(element)) ? element : null);
+      const result = hit(event);
+      if (!result) return setMenu(null);
+      const { element, point } = result;
+      if (!element) setMenu({ kind: "canvas", point });
+      else if (element.locked) setMenu(null);
+      else if (getCode(element)) setMenu({ kind: "code", element });
+      else if (element.type === "text" && !element.containerId) setMenu({ kind: "text", element });
+      else setMenu(null);
     }}
     onDoubleClickCapture={(event) => {
-      const element = hit(event);
+      const element = hit(event)?.element;
       if (element && !element.locked && getCode(element)) {
         event.preventDefault();
         event.stopPropagation();
@@ -287,38 +488,75 @@ export function CanvasEditor({
           try { setLocalStorage(KeyForLibraryItems, items); }
           catch { window.dispatchEvent(new Event("exgalidraw-library-error")); }
         }}
-        renderTopRightUI={() => <div className="workspace-canvas-tools">
-          {presentationMode && <button onClick={startPresentation}>
-            <IconPresentationOff size={16} /> Exit presentation
-          </button>}
-        </div>}
+        renderTopLeftUI={(_, state) => state.viewModeEnabled || presentationMode
+          ? null : <BoardTitle key={drawing.id} name={title} rename={rename} />}
+        renderTopRightUI={(isMobile, state) => presentationMode
+          ? <button type="button" className="workspace-exit-presentation" onClick={startPresentation}>
+              <IconPresentationOff size={16} /> Exit presentation
+            </button>
+          : state.viewModeEnabled ? null
+            : <div className="workspace-top-right">
+                <Sidebar.Trigger name={BOARDS_SIDEBAR} title="Boards" icon={<IconLayoutGrid size={20} stroke={1.5} />} />
+                {isMobile && <Sidebar.Trigger name="default" tab="library" title="Library"
+                  icon={<IconBooks size={20} stroke={1.5} />} />}
+              </div>}
       >
         <MainMenu>
-          {workspaceMenu}
-          {slides.length > 0 && <MainMenu.Item icon={<IconPresentation size={16} />} onSelect={startPresentation}>Present</MainMenu.Item>}
+          {boardMenu}
           <MainMenu.Separator />
           <MainMenu.Item icon={<IconFolderOpen size={16} />} onSelect={openFile} shortcut="Ctrl+O">Open</MainMenu.Item>
+          {exportMenu}
+          <MainMenu.DefaultItems.SaveAsImage />
+          <MainMenu.Item icon={<IconCode size={16} />} onSelect={() => insertCode()} shortcut="Alt+C">
+            Insert code block
+          </MainMenu.Item>
+          {slides.length > 0 && <MainMenu.Item icon={<IconPresentation size={16} />} onSelect={startPresentation}>Present</MainMenu.Item>}
+          <MainMenu.DefaultItems.CommandPalette className="highlighted" />
           <MainMenu.DefaultItems.SearchMenu />
           <MainMenu.DefaultItems.Help />
           <MainMenu.DefaultItems.ClearCanvas />
           <MainMenu.Separator />
-          <MainMenu.DefaultItems.ToggleTheme allowSystemTheme={false} />
+          <MainMenu.DefaultItems.Preferences />
+          {settingsMenu}
+          <MainMenu.DefaultItems.ToggleTheme allowSystemTheme theme={themePreference} />
           <MainMenu.DefaultItems.ChangeCanvasBackground />
         </MainMenu>
+        <CommandPalette customCommandPaletteItems={[
+          { label: "Insert code block", category: "Exgalidraw", shortcut: "Alt+C", keywords: ["code", "snippet", "notebook"],
+            perform: () => insertCode() },
+          { label: "New board", category: "Exgalidraw", keywords: ["canvas", "create"], perform: newBoard },
+          { label: "Browse boards", category: "Exgalidraw", keywords: ["gallery", "switch", "open"], perform: openBoards },
+          { label: "Rename board", category: "Exgalidraw", keywords: ["title", "name"],
+            perform: () => requestAnimationFrame(() => area.current?.querySelector<HTMLButtonElement>(".board-title-button")?.click()) },
+          { label: "Open file", category: "Exgalidraw", shortcut: "Ctrl+O", keywords: ["import"], perform: openFile },
+        ]} />
         <WelcomeScreen>
+          <WelcomeScreen.Hints.MenuHint>Boards, export, settings and more</WelcomeScreen.Hints.MenuHint>
+          <WelcomeScreen.Hints.ToolbarHint />
+          <WelcomeScreen.Hints.HelpHint />
           <WelcomeScreen.Center>
-            <WelcomeScreen.Center.Logo />
-            <WelcomeScreen.Center.Heading>Diagrams. Made. Simple.</WelcomeScreen.Center.Heading>
+            <WelcomeScreen.Center.Logo><BrandLogo /></WelcomeScreen.Center.Logo>
+            <WelcomeScreen.Center.Heading>Diagrams, notes and code. Stored only in this browser.</WelcomeScreen.Center.Heading>
             <WelcomeScreen.Center.Menu>
+              <WelcomeScreen.Center.MenuItem icon={<IconCode size={16} />} shortcut="Alt+C"
+                onSelect={() => insertCode()}>Insert code block</WelcomeScreen.Center.MenuItem>
+              <WelcomeScreen.Center.MenuItem icon={<IconLayoutGrid size={16} />}
+                onSelect={() => api?.toggleSidebar({ name: BOARDS_SIDEBAR, force: true })}>Browse boards</WelcomeScreen.Center.MenuItem>
+              <WelcomeScreen.Center.MenuItem icon={<IconPlus size={16} />} onSelect={newBoard}>New board</WelcomeScreen.Center.MenuItem>
               <WelcomeScreen.Center.MenuItem icon={<IconFolderOpen size={16} />}
-                shortcut="Ctrl+O" onSelect={openFile}>Open</WelcomeScreen.Center.MenuItem>
+                shortcut="Ctrl+O" onSelect={openFile}>Open file</WelcomeScreen.Center.MenuItem>
               <WelcomeScreen.Center.MenuItemHelp />
             </WelcomeScreen.Center.Menu>
           </WelcomeScreen.Center>
         </WelcomeScreen>
-        <Footer><SlideNavigation excalidrawAPI={api} /></Footer>
+        <Sidebar name={BOARDS_SIDEBAR} docked={boardsDocked} onDock={setBoardsDocked} className="boards-sidebar"
+          onStateChange={(state) => onBoardsToggle(state?.name === BOARDS_SIDEBAR)}>
+          <Sidebar.Header><span className="boards-sidebar-title">Boards</span></Sidebar.Header>
+          {boardsPanel}
+        </Sidebar>
+        <Footer>{(slides.length > 0 || presentationMode) && <SlideNavigation excalidrawAPI={api} />}</Footer>
       </Excalidraw>
-      {selection.stroke && !presentationMode && strokeField?.isConnected && createPortal(<StrokeWidth key={selection.ids} value={selection.width}
+      {strokeSlot && createPortal(<StrokeWidth key={selection.ids} value={selection.width}
         commit={(width) => {
           if (!api) return;
           const ids = api.getAppState().selectedElementIds;
@@ -330,14 +568,19 @@ export function CanvasEditor({
                 : element),
             captureUpdate: CaptureUpdateAction.IMMEDIATELY,
           });
-        }} />, strokeField)}
-      {selection.code && stylesPanel?.isConnected && !presentationMode && createPortal(
+        }} />, strokeSlot)}
+      {selection.code && codeSlot && createPortal(
         <CodeProperties code={getCode(selection.code)!} change={(code) => {
           try {
             const next = updateCode(selection.code!, code);
             if (next && editing?.element.id === selection.code!.id) edit({ element: next });
           } catch (error) { toast.error(error instanceof Error ? error.message : "Could not update the code settings."); }
-        }} />, stylesPanel)}
+        }} />, codeSlot)}
+      {toolSlot && createPortal(<button type="button" className="ToolIcon ToolIcon_type_button ToolIcon_size_medium workspace-code-tool-button"
+        title="Code block — Alt+C" aria-label="Code block" data-testid="toolbar-code"
+        onClick={() => insertCode()}>
+        <div className="ToolIcon__icon" aria-hidden><IconCode size={20} stroke={1.5} /></div>
+      </button>, toolSlot)}
     </div>
     <SlideNavbar excalidrawAPI={api} close={() => setShowSlides(false)} onReorder={(ids) => {
       if (!api) return;
@@ -369,35 +612,34 @@ export function CanvasEditor({
         <button onClick={() => recover(false)}>Reload newer version</button>
       </>}
     </div>
-    {menuElement && menuSlot?.isConnected && createPortal(
-      <>
-        <button className="context-menu-item" role="menuitem" onClick={() => {
-          api?.updateScene({ appState: { contextMenu: null } });
-          try {
-            const next = getCode(menuElement) ? menuElement : updateCode(menuElement, {
-              source: menuElement.type === "text" ? menuElement.originalText ?? menuElement.text : "",
-              language: "python", theme, lineNumbers: true,
-            });
-            if (next) edit({ element: next });
-          } catch (error) { toast.error(error instanceof Error ? error.message : "Could not convert the text."); }
-          setMenuElement(null);
-        }}><span className="context-menu-item__label">
-          {getCode(menuElement) ? "Edit code block" : "Convert to code block"}
-        </span></button>
-        {getCode(menuElement) && <button className="context-menu-item" role="menuitem" onClick={() => {
+    {menu && menuSlot && createPortal(<>
+      {menu.kind === "canvas" && menuItem("Insert code block", () => insertCode(menu.point), "Alt+C")}
+      {menu.kind === "text" && menuElement && menuItem("Convert to code block", () => {
+        const next = updateCode(menuElement, {
+          source: menuElement.type === "text" ? menuElement.originalText ?? menuElement.text : "",
+          language: defaultLanguage(), theme: "auto", lineNumbers: true,
+        });
+        if (next) edit({ element: next });
+      })}
+      {menuCode && menuElement && <>
+        {menuItem("Edit code", () => edit({ element: menuElement }), "Enter")}
+        {menuItem("Copy code", () => {
+          void navigator.clipboard.writeText(menuCode.source)
+            .then(() => toast.success("Code copied to the clipboard."))
+            .catch(() => toast.error("The browser blocked clipboard access."));
+        })}
+        {menuItem("Code settings", () => {
           const compact = area.current?.querySelector('.compact-action-button[title="Actions"]');
-          api?.updateScene({ appState: { contextMenu: null, openPopup: compact ? "compactOtherProperties" : null } });
+          if (compact) api?.updateScene({ appState: { openPopup: "compactOtherProperties" } });
           requestAnimationFrame(() => area.current?.querySelector<HTMLElement>(".code-properties select")?.focus());
-          setMenuElement(null);
-        }}><span className="context-menu-item__label">Code settings</span></button>}
-        {getCode(menuElement) && <button className="context-menu-item" role="menuitem" onClick={() => {
-          api?.updateScene({ appState: { contextMenu: null } });
-          updateElement(toPlainText(menuElement, getCode(menuElement)!.source));
-          setMenuElement(null);
-        }}><span className="context-menu-item__label">Convert back to text</span></button>}
-      </>, menuSlot)}
+        })}
+        {menuItem("Convert to text", () => { updateElement(toPlainText(menuElement, menuCode.source)); })}
+      </>}
+      <hr className="context-menu-item-separator" />
+    </>, menuSlot)}
     {editing && api && <CodeEditor key={editing.element.id} api={api} element={editing.element}
-      font={codeFont} close={() => edit(null)} initial={getCode(editing.element)!}
+      font={codeFont} canvasTheme={theme} close={() => edit(null)} initial={getCode(editing.element)!}
+      discard={() => removeElement(editing.element.id)}
       save={(code) => { updateCode(editing.element, code); }} />}
   </div>;
 }

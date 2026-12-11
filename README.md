@@ -2,21 +2,23 @@
 
 [简体中文](./README.zh-CN.md)
 
-Exgalidraw is a single-user drawing workspace based on the offline [Excali Local](https://github.com/azzgo/excali-local) editor. It uses the Excalidraw canvas with a searchable gallery, editable syntax-highlighted code blocks, precise stroke widths, and custom fonts.
+Exgalidraw is a single-user drawing workspace based on the offline [Excali Local](https://github.com/azzgo/excali-local) editor. It uses the Excalidraw canvas with a searchable boards sidebar, editable syntax-highlighted code blocks, precise stroke widths, and custom fonts.
 
 The public app is hosted on [GitHub Pages](https://panther114.github.io/exgalidraw/). Boards, images, and fonts are stored in the current browser profile. After the initial online load finishes caching, the app opens and edits drawings offline.
 
 ## Using the workspace
 
-- Use the three-line menu to choose **New canvas**, **Switch canvas**, or **Board gallery**. Press `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between recently opened canvases. Use `Control+Option` or `Command+Option` on macOS.
-- Right-click a standalone text box and choose **Convert to code block**. Double-click a code block to edit it on the canvas. Press Escape or click outside to finish. The selected shape panel holds the language, theme, and line number settings. Line numbers are on by default.
-- Select a shape, line, arrow, or freehand stroke and enter an exact value in the existing **Stroke width** controls. Upload custom handwriting, regular, or code fonts from **Settings** and reload to apply them.
-- Create frames to make slides, click **Edit Slides** to arrange them, and click **Present** to navigate with the arrow keys. **Export** offers PNG, SVG, PDF, a compatible Excalidraw drawing, and a workspace backup.
+- Open the **Boards** sidebar from the button in the top-right corner, the three-line menu, or the welcome screen. The sidebar lists every board with a thumbnail, supports search and collections, and can stay docked beside the canvas. The board menu (**•••**) offers **Rename**, **Duplicate**, collection membership, and **Delete board**.
+- Click the board name in the top-left corner, or double-click a name in the sidebar, to rename a board. Press `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between recently opened boards. Use `Control+Option` or `Command+Option` on macOS.
+- Insert a code block with the code tool in the toolbar, `Alt+C`, the canvas context menu, or the command palette. A text box that starts with a Markdown fence such as ` ```python ` converts to a code block automatically, and **Convert to code block** in the context menu converts any standalone text box.
+- Double-click a code block to edit it on the canvas. The editor indents after `:` and opening brackets, indents or dedents selected lines with `Tab` and `Shift+Tab`, and toggles comments with `Ctrl+/`. Press `Escape`, `Ctrl+Enter`, or click outside to finish. The selected shape panel holds the language (17 languages and plain text), the code style (follow the canvas theme, always light, or always dark), and line numbers.
+- Select a shape, line, arrow, or freehand stroke and drag the **Stroke width** slider or enter an exact value in pixels. Upload custom handwriting, regular, or code fonts from **Custom fonts…** and reload to apply them.
+- Create frames to make slides, click **Edit Slides** to arrange them, and click **Present** to navigate with the arrow keys. **Export** offers PNG, SVG, PDF, a compatible Excalidraw drawing, and a workspace backup. **Preferences** in the main menu choose light, dark, or system theme.
 - Use the workspace ZIP to move editable code, font files, and other workspace data between browsers. Standard `.excalidraw` export writes code blocks as plain text so the drawings can open in upstream Excalidraw.
 
 ## Migrate from Excalidraw
 
-In Excalidraw, save your drawings as `.excalidraw` files and export any shape libraries as `.excalidrawlib` files. In Exgalidraw, open **Board gallery → Import drawings or libraries** and select the files together. Each drawing opens as a separate canvas, including its attached images, and shape libraries merge into your current library. You can also import a ZIP of those files, or select a PNG or SVG exported with **Embed scene** enabled.
+In Excalidraw, save your drawings as `.excalidraw` files and export any shape libraries as `.excalidrawlib` files. In Exgalidraw, open **Boards → Import drawings or libraries** and select the files together. Each drawing opens as a separate board, including its attached images, and shape libraries merge into your current library. You can also import a ZIP of those files, or select a PNG or SVG exported with **Embed scene** enabled.
 
 ## Development
 

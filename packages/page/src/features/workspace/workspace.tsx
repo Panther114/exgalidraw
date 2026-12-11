@@ -1,3 +1,4 @@
+import "../../workspace-base.css";
 import "@excalidraw/excalidraw/index.css";
 import "./workspace.css";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -6,21 +7,23 @@ import { toast } from "sonner";
 import { clearFontSlot, getFontConfig, updateFontSlot, type FontConfig } from "excali-shared";
 import { MainMenu, loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/excalidraw";
 import type { LibraryItems } from "@excalidraw/excalidraw/types";
-import {
-  IconFile, IconFolder, IconGridDots, IconPlus, IconSearch,
-  IconSettings, IconUpload, IconX,
-} from "@tabler/icons-react";
-import { CanvasEditor, type CanvasHandle } from "./canvas-editor";
+import { IconCopy, IconLayoutGrid, IconPencil, IconPlus, IconSettings, IconUpload } from "@tabler/icons-react";
+import { BOARDS_SIDEBAR, CanvasEditor, type CanvasHandle } from "./canvas-editor";
+import { BoardsPanel } from "./boards-panel";
+import { CODE_FONT_STACK } from "./code-block";
 import { WorkspaceDialog } from "./dialog";
-import { useEditorTheme } from "../editor/hooks/use-editor-theme";
+import { useWorkspaceTheme } from "./use-workspace-theme";
 import {
-  type Collection, type Drawing, type DrawingMetadata, createCollection, getCanvas, getCollections,
-  getDrawings, saveDrawing, updateDrawing,
+  type Collection, type Drawing, type DrawingMetadata, createCollection, deleteCollection, deleteDrawing,
+  getCanvas, getCollections, getDrawings, renameDrawing, saveDrawing, setThumbnail, updateCollection, updateDrawing,
 } from "../editor/utils/indexdb";
-import { exportBackup, exportCanvas, importBackup, importCanvasFile, newCanvas } from "./workspace-files";
+import {
+  canvasThumbnail, exportBackup, exportCanvas, importBackup, importCanvasFile, newCanvas,
+} from "./workspace-files";
 import { getLocalStorage, KeyForLibraryItems, setLocalStorage } from "../editor/utils/local";
 
 const TABS_KEY = "exgalidraw-tabs-v1";
+const DOCKED_KEY = "exgalidraw-boards-docked";
 const EMPTY_FONTS: FontConfig = { handwriting: null, normal: null, code: null };
 const FONT_SLOTS = { handwriting: "Handwriting", normal: "Regular", code: "Code" } as const;
 
@@ -36,20 +39,27 @@ function describeError(error: unknown) {
   return error instanceof Error ? error.message : "The workspace operation failed.";
 }
 
+function uniqueName(base: string, boards: DrawingMetadata[]) {
+  const names = new Set(boards.map((board) => board.name));
+  let name = base;
+  for (let index = 2; names.has(name); index++) name = `${base} ${index}`;
+  return name;
+}
+
 function Settings({ close, flush }: { close: () => void; flush: () => Promise<boolean> }) {
   const [fonts, setFonts] = useState<FontConfig>(EMPTY_FONTS);
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
   useEffect(() => { void getFontConfig().then((value) => setFonts(value ?? EMPTY_FONTS)); }, []);
-  return <WorkspaceDialog title="Settings" close={close}>
+  return <WorkspaceDialog title="Custom fonts" close={close}>
     <div className="workspace-form">
-      <h3>Custom fonts</h3>
-      <p>Upload a TTF, WOFF, or WOFF2 font to replace the corresponding font slot on this device.</p>
+      <p>Upload a TTF, WOFF or WOFF2 font to replace the corresponding font on this device.
+        A custom code font renders code blocks as high-resolution images instead of vector graphics.</p>
       {(Object.keys(FONT_SLOTS) as (keyof FontConfig)[]).map((slot) => <div className="font-row" key={slot}>
         <div><strong>{FONT_SLOTS[slot]}</strong><small>
           {fonts[slot]?.type === "custom" ? fonts[slot].family : "Built-in font"}
         </small></div>
-        <label className="workspace-file-button">Upload<span className="sr-only"> {FONT_SLOTS[slot]} font</span>
+        <label className="workspace-button workspace-file-button">Upload<span className="sr-only"> {FONT_SLOTS[slot]} font</span>
           <input type="file" accept=".ttf,.woff,.woff2" disabled={busy} onChange={async (event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -69,7 +79,7 @@ function Settings({ close, flush }: { close: () => void; flush: () => Promise<bo
             finally { setBusy(false); }
           }} />
         </label>
-        {fonts[slot] && <button disabled={busy} onClick={async () => {
+        {fonts[slot] && <button type="button" className="workspace-button" disabled={busy} onClick={async () => {
           try {
             await clearFontSlot(slot);
             setFonts((current) => ({ ...current, [slot]: null }));
@@ -78,7 +88,7 @@ function Settings({ close, flush }: { close: () => void; flush: () => Promise<bo
         }}>Remove</button>}
       </div>)}
       {changed && <div className="workspace-dialog-actions">
-        <button className="workspace-primary" onClick={async () => {
+        <button type="button" className="workspace-button workspace-primary" onClick={async () => {
           if (await flush()) location.reload();
           else toast.error("Resolve the pending canvas save before reloading.");
         }}>Reload to apply fonts</button>
@@ -87,27 +97,27 @@ function Settings({ close, flush }: { close: () => void; flush: () => Promise<bo
   </WorkspaceDialog>;
 }
 
-export default function Workspace({ codeFont }: { codeFont: string }) {
+type Confirm = { title: string; message: string; action: string; run: () => Promise<void> };
+
+export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: string }) {
   const [boards, setBoards] = useState<DrawingMetadata[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [tabs, setTabs] = useState<string[]>([]);
   const [active, setActive] = useState<Drawing>();
   const [instance, setInstance] = useState(0);
-  const [gallery, showGallery] = useState(false);
-  const galleryVisible = useRef(false);
+  const boardsOpen = useRef(false);
+  const [docked, setDocked] = useState(() => localStorage.getItem(DOCKED_KEY) === "true");
   const [settings, showSettings] = useState(false);
   const [search, setSearch] = useState("");
   const [collectionId, selectCollection] = useState("");
-  const [prompt, setPrompt] = useState<{ kind: "rename" | "collection"; value: string; id?: string }>();
+  const [confirm, setConfirm] = useState<Confirm>();
   const [failure, setFailure] = useState<string>();
   const [reload, retryLoad] = useState(0);
   const canvas = useRef<CanvasHandle>(null);
   const busy = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
-  const { theme, handleThemeChange } = useEditorTheme();
-  useEffect(() => { galleryVisible.current = gallery; }, [gallery]);
+  const { theme, preference, change: changeTheme } = useWorkspaceTheme();
   const onCanvasSaved = useCallback((drawing: Drawing) => {
-    if (!galleryVisible.current) return;
     setBoards((current) => current.map((board) => board.id === drawing.id
       ? { ...board, updatedAt: drawing.updatedAt, searchText: drawing.searchText }
       : board));
@@ -155,6 +165,9 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     catch { /* Canvas documents are stored separately in IndexedDB. */ }
   }, [tabs, active]);
 
+  const activeName = boards.find((board) => board.id === active?.id)?.name ?? active?.name ?? "Untitled canvas";
+  useEffect(() => { document.title = `${activeName} · Exgalidraw`; }, [activeName]);
+
   const flush = useCallback(async () => (await canvas.current?.flush()) ?? true, []);
   const run = useCallback(async (work: () => Promise<void>) => {
     if (busy.current) return;
@@ -164,25 +177,108 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     finally { busy.current = false; }
   }, []);
 
+  /** Stores a preview of the open board for the board list. Failures only cost the preview. */
+  const captureThumbnail = useCallback(async () => {
+    const api = canvas.current?.api();
+    const id = active?.id;
+    if (!api || !id) return;
+    try {
+      const thumbnail = await canvasThumbnail(api);
+      if (thumbnail === undefined) return;
+      await setThumbnail(id, thumbnail);
+      setBoards((current) => current.map((board) => board.id === id ? { ...board, thumbnail } : board));
+    } catch { /* The board list falls back to an initial. */ }
+  }, [active?.id]);
+
+  const switchTo = useCallback(async (board: Drawing) => {
+    await captureThumbnail();
+    setActive(board);
+    setTabs((current) => current.includes(board.id) ? current : [...current, board.id]);
+  }, [captureThumbnail]);
+
   const openBoard = useCallback((id: string) => void run(async () => {
     if (id === active?.id || !(await flush())) return;
     const board = await getCanvas(id);
     if (!board) throw new Error("This board is no longer available.");
-    setActive(board);
-    setTabs((current) => current.includes(id) ? current : [...current, id]);
-  }), [active?.id, flush, run]);
+    await switchTo(board);
+  }), [active?.id, flush, run, switchTo]);
 
   const addBoard = () => void run(async () => {
     if (!(await flush())) return;
-    const names = new Set(boards.map((board) => board.name));
-    let name = "Untitled canvas";
-    for (let index = 2; names.has(name); index++) name = `Untitled canvas ${index}`;
-    const drawing = newCanvas(name);
+    const drawing = newCanvas(uniqueName("Untitled canvas", boards));
     if (collectionId) drawing.collectionIds = [collectionId];
     await saveDrawing(drawing);
     await refresh();
-    setTabs((current) => [...current, drawing.id]);
-    setActive(drawing);
+    await switchTo(drawing);
+  });
+
+  const renameBoard = (id: string, name: string) => void run(async () => {
+    await renameDrawing(id, name);
+    if (active?.id === id) setActive((current) => current && { ...current, name });
+    await refresh();
+  });
+
+  const duplicateBoard = (id: string) => void run(async () => {
+    if (!(await flush())) return;
+    const source = await getCanvas(id);
+    if (!source) throw new Error("This board is no longer available.");
+    const copy = {
+      ...newCanvas(uniqueName(`${source.name} copy`, boards), {
+        elements: source.elements, appState: source.appState, files: source.files, searchText: source.searchText ?? "",
+      }),
+      thumbnail: source.thumbnail, collectionIds: [...source.collectionIds],
+    };
+    await saveDrawing(copy);
+    await refresh();
+    toast.success(`Created “${copy.name}”.`);
+  });
+
+  const removeBoard = (board: DrawingMetadata) => setConfirm({
+    title: "Delete board",
+    message: `“${board.name}” will be permanently deleted from this browser. This cannot be undone. Export a workspace backup first to keep a copy.`,
+    action: "Delete",
+    run: async () => {
+      await deleteDrawing(board.id);
+      const remaining = await refresh();
+      setTabs((current) => current.filter((id) => id !== board.id));
+      if (active?.id === board.id) {
+        let next = remaining[0] ? await getCanvas(remaining[0].id) : undefined;
+        if (!next) {
+          next = newCanvas();
+          await saveDrawing(next);
+          await refresh();
+        }
+        const replacement = next;
+        setActive(replacement);
+        setTabs((current) => current.includes(replacement.id) ? current : [...current, replacement.id]);
+      }
+    },
+  });
+
+  const toggleCollection = (board: DrawingMetadata, id: string, enabled: boolean) => void run(async () => {
+    const current = await getCanvas(board.id);
+    if (!current) return;
+    const collectionIds = enabled ? [...new Set([...current.collectionIds, id])]
+      : current.collectionIds.filter((value) => value !== id);
+    await updateDrawing(board.id, { collectionIds });
+    await refresh();
+  });
+
+  const removeCollection = (collection: Collection) => setConfirm({
+    title: "Delete collection",
+    message: `The collection “${collection.name}” will be removed. Its boards are kept.`,
+    action: "Delete collection",
+    run: async () => {
+      for (const board of boards.filter((item) => item.collectionIds.includes(collection.id))) {
+        const current = await getCanvas(board.id);
+        if (current) {
+          await updateDrawing(board.id, { collectionIds: current.collectionIds.filter((id) => id !== collection.id) });
+        }
+      }
+      await deleteCollection(collection.id);
+      if (collectionId === collection.id) selectCollection("");
+      await refresh();
+    },
   });
 
   useEffect(() => {
@@ -204,13 +300,6 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [active, tabs, openBoard]);
 
-  const filtered = boards.filter((board) => {
-    const terms = search.trim().toLocaleLowerCase().split(/\s+/);
-    const text = `${board.name} ${board.searchText ?? ""}`.toLocaleLowerCase();
-    return (!collectionId || board.collectionIds.includes(collectionId)) && terms.every((term) => text.includes(term));
-  });
-  const activeName = boards.find((board) => board.id === active?.id)?.name ?? active?.name ?? "Drawing";
-  const rename = (board: DrawingMetadata) => setPrompt({ kind: "rename", id: board.id, value: board.name });
   const recover = (copy: boolean, content?: ReturnType<CanvasHandle["snapshot"]>) => void run(async () => {
     if (!active) return;
     if (copy) {
@@ -227,90 +316,74 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     await refresh();
   });
 
+  const openBoardsPanel = () => canvas.current?.api()?.toggleSidebar({ name: BOARDS_SIDEBAR, force: true });
+
   return <main className="exgalidraw-workspace">
     <div className="workspace-content">
       {active ? <Provider key={`${active.id}:${instance}`}>
-        <CanvasEditor drawing={active} theme={theme} changeTheme={handleThemeChange} codeFont={codeFont}
+        <CanvasEditor drawing={active} title={activeName} theme={theme} themePreference={preference} changeTheme={changeTheme} codeFont={codeFont}
           handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={onCanvasSaved}
-          workspaceMenu={<>
-            <MainMenu.Item icon={<IconPlus size={16} />} onSelect={() => addBoard()}>New canvas</MainMenu.Item>
+          rename={(name) => renameBoard(active.id, name)} newBoard={addBoard}
+          boardsOpen={boardsOpen.current} boardsDocked={docked}
+          setBoardsDocked={(value) => {
+            setDocked(value);
+            try { localStorage.setItem(DOCKED_KEY, String(value)); } catch { /* Preference only. */ }
+          }}
+          onBoardsToggle={(open) => {
+            if (open && !boardsOpen.current) {
+              void flush().then(refresh).then(() => captureThumbnail()).catch((error) => toast.error(describeError(error)));
+            }
+            boardsOpen.current = open;
+          }}
+          boardsPanel={<BoardsPanel boards={boards} collections={collections} activeId={active.id}
+            search={search} setSearch={setSearch} collectionId={collectionId} selectCollection={selectCollection}
+            refresh={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
+            open={openBoard} create={addBoard} rename={renameBoard} duplicate={duplicateBoard} remove={removeBoard}
+            toggleCollection={toggleCollection}
+            createCollection={(name) => void run(async () => {
+              const id = crypto.randomUUID();
+              await createCollection({ id, name, createdAt: Date.now() });
+              selectCollection(id);
+              await refresh();
+            })}
+            renameCollection={(id, name) => void run(async () => { await updateCollection(id, { name }); await refresh(); })}
+            removeCollection={removeCollection}
+            importFiles={() => importInput.current?.click()} />}
+          boardMenu={<>
+            <MainMenu.Item icon={<IconPlus size={16} />} onSelect={() => addBoard()}>New board</MainMenu.Item>
+            <MainMenu.Item icon={<IconLayoutGrid size={16} />} onSelect={openBoardsPanel}>Boards</MainMenu.Item>
             <MainMenu.Sub>
-              <MainMenu.Sub.Trigger icon={<IconFile size={16} />}>Switch canvas</MainMenu.Sub.Trigger>
+              <MainMenu.Sub.Trigger icon={<IconCopy size={16} />}>Switch board</MainMenu.Sub.Trigger>
               <MainMenu.Sub.Content className="workspace-board-switcher">
                 {boards.map((board) => <MainMenu.Item key={board.id} selected={board.id === active.id}
                   data-active={board.id === active.id} onSelect={() => openBoard(board.id)}>{board.name}</MainMenu.Item>)}
               </MainMenu.Sub.Content>
             </MainMenu.Sub>
-            <MainMenu.Item icon={<IconGridDots size={16} />} onSelect={() => {
-              showGallery(true);
-              void flush().then(refresh).catch((error) => toast.error(describeError(error)));
-            }}>Board gallery</MainMenu.Item>
-            <MainMenu.Item icon={<IconFile size={16} />} onSelect={() => rename(active)}>Rename canvas</MainMenu.Item>
-            <MainMenu.Sub>
-              <MainMenu.Sub.Trigger icon={<IconUpload size={16} />}>Export</MainMenu.Sub.Trigger>
-              <MainMenu.Sub.Content>
-                {([["excalidraw", "Excalidraw drawing"], ["png", "High-resolution PNG"],
-                  ["svg", "SVG image"], ["pdf", "Presentation PDF"]] as const).map(([format, label]) =>
-                  <MainMenu.Item key={format} onSelect={() => void run(async () => {
-                    const api = canvas.current?.api();
-                    if (api) await exportCanvas(api, activeName, format);
-                  })}>{label}</MainMenu.Item>)}
-                <MainMenu.Item onSelect={() => void run(async () => { if (await flush()) await exportBackup(); })}>
-                  Workspace backup
-                </MainMenu.Item>
-              </MainMenu.Sub.Content>
-            </MainMenu.Sub>
-            <MainMenu.Item icon={<IconSettings size={16} />} onSelect={() => showSettings(true)}>Settings</MainMenu.Item>
-          </>} />
+            <MainMenu.Item icon={<IconPencil size={16} />} onSelect={() => {
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".board-title-button")?.click());
+            }}>Rename board</MainMenu.Item>
+          </>}
+          exportMenu={<MainMenu.Sub>
+            <MainMenu.Sub.Trigger icon={<IconUpload size={16} />}>Export</MainMenu.Sub.Trigger>
+            <MainMenu.Sub.Content>
+              {([["excalidraw", "Excalidraw drawing"], ["png", "High-resolution PNG"],
+                ["svg", "SVG image"], ["pdf", "Presentation PDF"]] as const).map(([format, label]) =>
+                <MainMenu.Item key={format} onSelect={() => void run(async () => {
+                  const api = canvas.current?.api();
+                  if (api) await exportCanvas(api, activeName, format);
+                })}>{label}</MainMenu.Item>)}
+              <MainMenu.Item onSelect={() => void run(async () => { if (await flush()) await exportBackup(); })}>
+                Workspace backup
+              </MainMenu.Item>
+            </MainMenu.Sub.Content>
+          </MainMenu.Sub>}
+          settingsMenu={<MainMenu.Item icon={<IconSettings size={16} />} onSelect={() => showSettings(true)}>Custom fonts…</MainMenu.Item>}
+          openBoards={openBoardsPanel} />
       </Provider> : <div className="workspace-empty">
-        {failure ? <><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button onClick={() => retryLoad((value) => value + 1)}>Try again</button></>
-          : boards.length ? <><h2>Open a canvas</h2><button onClick={() => showGallery(true)}>Board gallery</button></>
-            : <p>Opening workspace…</p>}
+        {failure ? <><h2>Workspace unavailable</h2><p role="alert">{failure}</p>
+          <button type="button" className="workspace-button" onClick={() => retryLoad((value) => value + 1)}>Try again</button></>
+          : <p>Opening workspace…</p>}
       </div>}
-      {gallery && <aside className="workspace-gallery" aria-label="Board gallery">
-        <header><h2>Board gallery</h2><button className="workspace-icon" aria-label="Close gallery" onClick={() => showGallery(false)}><IconX size={18} /></button></header>
-        <label className="gallery-search"><IconSearch size={18} /><input aria-label="Search boards"
-          placeholder="Search boards…" value={search}
-          onFocus={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
-          onChange={(event) => setSearch(event.target.value)} /></label>
-        <div className="gallery-collection">
-          <label>Collection<select value={collectionId} onChange={(event) => selectCollection(event.target.value)}>
-            <option value="">All boards</option>
-            {collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
-          </select></label>
-          <button className="workspace-icon" aria-label="New collection" title="New collection"
-            onClick={() => setPrompt({ kind: "collection", value: "" })}><IconPlus size={17} /></button>
-        </div>
-        <ul className="gallery-list">
-          {filtered.map((board) => <li key={board.id}>
-            <button className="gallery-open" onClick={() => openBoard(board.id)}>
-              <IconFile size={20} /><span><strong>{board.name}</strong><small>
-                {new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(board.updatedAt)}
-              </small></span>
-            </button>
-            <details className="gallery-board-menu">
-              <summary aria-label={`Options for ${board.name}`}>•••</summary>
-              <div className="workspace-dropdown">
-                <button onClick={(event) => { event.currentTarget.closest("details")!.open = false; rename(board); }}>Rename</button>
-                {collections.map((collection) => <label key={collection.id}><input type="checkbox"
-                  checked={board.collectionIds.includes(collection.id)} onChange={(event) => {
-                    const enabled = event.target.checked;
-                    void run(async () => {
-                      const current = await getCanvas(board.id);
-                      if (!current) return;
-                      const collectionIds = enabled ? [...new Set([...current.collectionIds, collection.id])]
-                        : current.collectionIds.filter((id) => id !== collection.id);
-                      await updateDrawing(board.id, { collectionIds });
-                      await refresh();
-                    });
-                  }} /><span>{collection.name}</span></label>)}
-              </div>
-            </details>
-          </li>)}
-        </ul>
-        {!filtered.length && <p className="gallery-empty">No matching boards.</p>}
-        <footer><button onClick={() => importInput.current?.click()}><IconFolder size={17} /> Import drawings or libraries</button></footer>
-      </aside>}
     </div>
     <input ref={importInput} type="file" hidden multiple accept=".excalidraw,.excalidrawlib,.png,.svg,.zip" onChange={(event) => {
       const files = Array.from(event.target.files ?? []);
@@ -351,6 +424,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
         if (libraryChanged || restored) setLocalStorage(KeyForLibraryItems, library);
         await refresh();
         if (imported.length) {
+          await captureThumbnail();
           setTabs((old) => [...old, ...imported.map((board) => board.id)]);
           setActive(imported.at(-1));
         } else if (active && restored) {
@@ -359,36 +433,26 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
         } else if (libraryChanged) {
           await canvas.current?.api()?.updateLibrary({ libraryItems: library });
         }
-        if (libraryChanged) toast.success("Excalidraw library imported.");
-        if (restored) {
-          toast.success("Workspace imported. Reload to apply any restored fonts.");
+        if (imported.length) {
+          toast.success(imported.length === 1 ? `Imported “${imported[0].name}”.` : `Imported ${imported.length} boards.`);
         }
+        if (libraryChanged) toast.success("Excalidraw library imported.");
+        if (restored) toast.success("Workspace imported. Reload to apply any restored fonts.");
       });
     }} />
     {settings && <Settings close={() => showSettings(false)} flush={flush} />}
-    {prompt && <WorkspaceDialog title={prompt.kind === "rename" ? "Rename canvas" : "New collection"} close={() => setPrompt(undefined)}>
-      <form className="workspace-form" onSubmit={(event) => {
-        event.preventDefault();
-        const name = prompt.value.trim();
-        if (!name) return;
-        void run(async () => {
-          if (prompt.kind === "rename" && prompt.id) await updateDrawing(prompt.id, { name });
-          else {
-            const id = crypto.randomUUID();
-            await createCollection({ id, name, createdAt: Date.now() });
-            selectCollection(id);
-          }
-          await refresh();
-          setPrompt(undefined);
-        });
-      }}>
-        <label>Name<input autoFocus required maxLength={100} value={prompt.value}
-          onChange={(event) => setPrompt({ ...prompt, value: event.target.value })} /></label>
+    {confirm && <WorkspaceDialog title={confirm.title} close={() => setConfirm(undefined)}>
+      <div className="workspace-form">
+        <p>{confirm.message}</p>
         <div className="workspace-dialog-actions">
-          <button type="button" onClick={() => setPrompt(undefined)}>Cancel</button>
-          <button className="workspace-primary">Save</button>
+          <button type="button" className="workspace-button" autoFocus onClick={() => setConfirm(undefined)}>Cancel</button>
+          <button type="button" className="workspace-button workspace-danger" onClick={() => {
+            const action = confirm.run;
+            setConfirm(undefined);
+            void run(action);
+          }}>{confirm.action}</button>
         </div>
-      </form>
+      </div>
     </WorkspaceDialog>}
   </main>;
 }

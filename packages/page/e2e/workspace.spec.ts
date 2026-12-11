@@ -21,8 +21,16 @@ async function workspaceCommand(page: Page, name: string) {
 
 async function canvasSwitcher(page: Page) {
   await workspaceMenu(page);
-  await page.getByRole("menuitem", { name: "Switch canvas", exact: true }).press("ArrowRight");
-  return page.getByRole("menu", { name: "Switch canvas" });
+  await page.getByRole("menuitem", { name: "Switch board", exact: true }).press("ArrowRight");
+  return page.getByRole("menu", { name: "Switch board" });
+}
+
+async function openBoards(page: Page) {
+  await page.getByTitle("Boards", { exact: true }).click();
+}
+
+async function closeBoards(page: Page) {
+  await page.locator(".boards-sidebar").getByRole("button", { name: "Close" }).click();
 }
 
 async function download(page: Page, button: string) {
@@ -66,14 +74,14 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);
   await editor.press("Escape");
-  await properties.getByLabel("Theme", { exact: true }).selectOption("dark");
-  await numbers.uncheck();
+  await properties.getByTitle("Always dark").click();
+  await properties.getByTitle("Line numbers").click();
   await properties.getByRole("button", { name: "Duplicate", exact: true }).click();
   await expect(numbers).not.toBeChecked();
-  await expect(properties.getByLabel("Theme", { exact: true })).toHaveValue("dark");
+  await expect(properties.getByRole("radio", { name: "Always dark" })).toBeChecked();
   await properties.getByRole("button", { name: "Delete", exact: true }).click();
   const svg = await download(page, "SVG image");
-  expect(svg.toString()).toContain("data:image/png");
+  expect(svg.toString()).toContain("data:image/svg+xml");
   const pdf = await download(page, "Presentation PDF");
   expect(pdf.toString("ascii", 0, 5)).toBe("%PDF-");
   const png = await download(page, "High-resolution PNG");
@@ -81,14 +89,15 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   const plain = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(plain.elements[0]).toMatchObject({ type: "text", originalText: python });
 
-  await workspaceCommand(page, "New canvas");
+  await workspaceCommand(page, "New board");
+  await expect(page.getByRole("button", { name: "Board name: Untitled canvas 2. Rename" })).toBeVisible();
   const switcher = await canvasSwitcher(page);
   await expect(switcher.getByRole("menuitem")).toHaveCount(2);
   await switcher.getByRole("menuitem", { name: "Untitled canvas", exact: true }).click();
   await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
   await page.mouse.dblclick(425, 300);
   await expect(editor).toHaveValue(python);
-  await expect(properties.getByLabel("Theme", { exact: true })).toHaveValue("dark");
+  await expect(properties.getByRole("radio", { name: "Always dark" })).toBeChecked();
   await expect(numbers).not.toBeChecked();
   await editor.press("Escape");
 
@@ -121,14 +130,13 @@ test("persists fractional stroke width and restores a workspace backup", async (
   const restored = await browser.newPage({ baseURL });
   try {
     await restored.goto("./");
-    await workspaceCommand(restored, "Board gallery");
+    await openBoards(restored);
     await restored.locator("input[type=file]").setInputFiles({
       name: "exgalidraw-workspace.zip", mimeType: "application/zip", buffer: backup,
     });
-    await expect(restored.getByRole("listitem")).toHaveCount(2);
-    const importedTab = restored.getByRole("listitem").getByRole("button", { name: /Untitled canvas/ });
-    await importedTab.last().click();
-    await restored.getByRole("button", { name: "Close gallery" }).click();
+    await expect(restored.getByRole("list", { name: "Boards" }).getByRole("listitem")).toHaveCount(2);
+    await restored.locator('.boards-item[data-active="false"] .boards-open').click();
+    await closeBoards(restored);
     const imported = JSON.parse((await download(restored, "Excalidraw drawing")).toString());
     expect(imported.elements[0]).toMatchObject({ type: "rectangle", strokeWidth: 3.75 });
   } finally {
@@ -163,9 +171,9 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
   await page.locator(".excalidraw-wysiwyg").fill("Newer stored edit");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
-  await workspaceCommand(page, "Board gallery");
+  await openBoards(page);
   await page.getByRole("textbox", { name: "Search boards" }).fill("Newer stored edit");
-  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Boards" }).getByRole("listitem")).toHaveCount(1);
 
   await other.mouse.dblclick(425, 290);
   await other.locator(".excalidraw-wysiwyg").fill("Unsaved window edit");
@@ -183,7 +191,7 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
 test("accepts a local WOFF2 font from the compact workspace", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto("./");
-  await workspaceCommand(page, "Settings");
+  await workspaceCommand(page, "Custom fonts…");
   const input = page.getByLabel("Upload Code font");
   await input.setInputFiles({
     name: "invalid.woff2", mimeType: "font/woff2", buffer: Buffer.from("invalid"),
@@ -196,7 +204,7 @@ test("accepts a local WOFF2 font from the compact workspace", async ({ page }) =
   await expect(page.getByText("Nunito.woff2")).toBeVisible();
   await page.getByRole("button", { name: "Reload to apply fonts" }).click();
   await expect(page.getByTestId("main-menu-trigger")).toBeVisible();
-  await workspaceCommand(page, "Settings");
+  await workspaceCommand(page, "Custom fonts…");
   await expect(page.getByText("Nunito.woff2")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -210,14 +218,14 @@ test("migrates drawings and a shape library together", async ({ page }) => {
     type: "excalidrawlib", version: 2,
     libraryItems: [{ id: "imported-library-item", status: "unpublished", created: 1, name: "Imported shape", elements }],
   }));
-  await workspaceCommand(page, "Board gallery");
+  await openBoards(page);
   await page.locator("input[type=file]").setInputFiles([
     { name: "Project map.excalidraw", mimeType: "application/json", buffer },
     { name: "Project notes.excalidraw", mimeType: "application/json", buffer },
     { name: "Shapes.excalidrawlib", mimeType: "application/json", buffer: library },
   ]);
-  await expect(page.getByRole("button", { name: /Project notes/ })).toBeVisible();
-  await page.getByRole("button", { name: "Close gallery" }).click();
+  await expect(page.getByRole("button", { name: "Board name: Project notes. Rename" })).toBeVisible();
+  await closeBoards(page);
   const switcher = await canvasSwitcher(page);
   await expect(switcher.getByRole("menuitem", { name: "Project map" })).toBeVisible();
   await expect(switcher.getByRole("menuitem", { name: "Project notes" })).toHaveAttribute("data-active", "true");
