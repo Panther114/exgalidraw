@@ -7,7 +7,7 @@ import { canvasContent } from "./workspace-files";
 type Snapshot = [readonly ExcalidrawElement[], Partial<AppState>, BinaryFiles];
 export type SaveStatus = "Saved" | "Saving…" | "Save failed" | "Newer version exists";
 
-export function useCanvasSave(drawing: Drawing) {
+export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => void) {
   const [status, setStatus] = useState<SaveStatus>("Saved");
   const revision = useRef(drawing.revision ?? 0);
   const lastSaved = useRef<Pick<Drawing, "elements" | "appState" | "files">>(drawing);
@@ -44,6 +44,7 @@ export function useCanvasSave(drawing: Drawing) {
         revision.current = record.revision!;
         lastSaved.current = content;
         setStatus("Saved");
+        onSaved(record);
         return true;
       } catch {
         latest.current ??= snapshot;
@@ -55,7 +56,7 @@ export function useCanvasSave(drawing: Drawing) {
     })();
     const success = await active.current;
     return success && (latest.current ? flush() : true);
-  }, [drawing.id]);
+  }, [drawing.id, onSaved]);
 
   const queue = useCallback((...snapshot: Snapshot) => {
     latest.current = snapshot;
@@ -81,5 +82,6 @@ export function useCanvasSave(drawing: Drawing) {
     };
   }, [flush]);
 
-  return { queue, flush, status, pending: () => latest.current };
+  const prime = useCallback((...snapshot: Snapshot) => { lastSaved.current = canvasContent(...snapshot); }, []);
+  return { queue, prime, flush, status, pending: () => latest.current };
 }

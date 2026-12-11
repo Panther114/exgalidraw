@@ -91,6 +91,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
   const [active, setActive] = useState<Drawing>();
   const [instance, setInstance] = useState(0);
   const [gallery, showGallery] = useState(false);
+  const galleryVisible = useRef(false);
   const [settings, showSettings] = useState(false);
   const [exportMenu, showExport] = useState(false);
   const [search, setSearch] = useState("");
@@ -104,6 +105,13 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
   const busy = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const { theme, handleThemeChange } = useEditorTheme();
+  useEffect(() => { galleryVisible.current = gallery; }, [gallery]);
+  const onCanvasSaved = useCallback((drawing: Drawing) => {
+    if (!galleryVisible.current) return;
+    setBoards((current) => current.map((board) => board.id === drawing.id
+      ? { ...board, updatedAt: drawing.updatedAt, searchText: drawing.searchText }
+      : board));
+  }, []);
 
   const refresh = useCallback(async () => {
     const [drawings, groups] = await Promise.all([getDrawings(), getCollections()]);
@@ -293,7 +301,7 @@ export default function Workspace({ codeFont }: { codeFont: string }) {
     <div className="workspace-content">
       {active ? <Provider key={`${active.id}:${instance}`}>
         <CanvasEditor drawing={active} theme={theme} changeTheme={handleThemeChange} codeFont={codeFont}
-          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} />
+          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={onCanvasSaved} />
       </Provider> : <div className="workspace-empty">
         {failure ? <><h2>Workspace unavailable</h2><p role="alert">{failure}</p><button onClick={() => retryLoad((value) => value + 1)}>Try again</button></>
           : boards.length ? <><h2>Open a canvas</h2><button onClick={() => showGallery(true)}>Board gallery</button></>

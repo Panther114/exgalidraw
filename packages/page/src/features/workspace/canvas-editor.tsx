@@ -58,7 +58,7 @@ function StrokeWidth({ value, commit }: { value: number | null; commit: (width: 
 }
 
 export function CanvasEditor({
-  drawing, theme, changeTheme, codeFont, handle, recover, openFile,
+  drawing, theme, changeTheme, codeFont, handle, recover, openFile, onSaved,
 }: {
   drawing: Drawing;
   theme: AppState["theme"];
@@ -67,6 +67,7 @@ export function CanvasEditor({
   handle: Ref<CanvasHandle>;
   recover: (copy: boolean, content?: ReturnType<typeof canvasContent>) => void;
   openFile: () => void;
+  onSaved: (drawing: Drawing) => void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [menu, showMenu] = useState<{ x: number; y: number; element: ExcalidrawElement } | null>(null);
@@ -74,14 +75,20 @@ export function CanvasEditor({
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: string }>({
     ids: "", width: null, stroke: false,
   });
-  const save = useCanvasSave(drawing);
+  const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
   const setShowSlides = useSetAtom(showSlideQuickNavAtom);
   const area = useRef<HTMLDivElement>(null);
   const frames = useRef("");
+  const interacted = useRef(false);
   useEffect(() => () => {
     slideIdOrderListRef.current = null;
+  }, []);
+  useEffect(() => {
+    const markInteraction = () => { interacted.current = true; };
+    window.addEventListener("paste", markInteraction, true);
+    return () => window.removeEventListener("paste", markInteraction, true);
   }, []);
   const initialData = useMemo(() => ({
     elements: restoreElements(JSON.parse(drawing.elements), null),
@@ -102,7 +109,10 @@ export function CanvasEditor({
   }), [api, save]);
 
   const onChange = useCallback((elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles) => {
-    save.queue(elements, state, files);
+    if (!state.isLoading) {
+      if (interacted.current) save.queue(elements, state, files);
+      else save.prime(elements, state, files);
+    }
     const live = elements.filter((element) => !element.isDeleted);
     const selected = live.filter((element) => state.selectedElementIds[element.id]);
     const strokes = selected.filter(strokeElement);
@@ -118,7 +128,7 @@ export function CanvasEditor({
       frames.current = frameKey;
       updateSlides(live, files);
     }
-  }, [save.queue, updateSlides]);
+  }, [save.queue, save.prime, updateSlides]);
 
   const updateElement = (element: ExcalidrawElement) => {
     if (!api) return;
@@ -181,7 +191,12 @@ export function CanvasEditor({
     };
   }, [presentationMode]);
 
-  return <div className="canvas-host" ref={area} data-code-selected={!!selection.code} onKeyDownCapture={(event) => {
+  return <div className="canvas-host" ref={area} data-code-selected={!!selection.code}
+    onWheelCapture={() => { interacted.current = true; }}
+    onDropCapture={() => { interacted.current = true; }}
+    onPasteCapture={() => { interacted.current = true; }}
+    onKeyDownCapture={(event) => {
+    interacted.current = true;
     if (event.key !== "Enter" || !selection.code ||
         (event.target instanceof Element && event.target.closest("button, input, textarea, dialog, [contenteditable]"))) return;
     const element = api?.getSceneElements().find((item) => item.id === selection.code);
@@ -191,6 +206,7 @@ export function CanvasEditor({
       edit(element);
     }
   }} onPointerDownCapture={(event) => {
+    interacted.current = true;
     if (!(event.target instanceof Element) || !event.target.closest(".workspace-context")) showMenu(null);
   }}
     onContextMenuCapture={(event) => {
