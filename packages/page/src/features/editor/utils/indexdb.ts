@@ -97,6 +97,56 @@ export interface Drawing {
   collectionIds: string[];
   createdAt: number;
   updatedAt: number;
+  revision?: number;
+  searchText?: string;
+}
+
+type CanvasContent = Pick<Drawing, "elements" | "appState" | "files" | "searchText">;
+
+export async function writeCanvas(
+  id: string,
+  expectedRevision: number,
+  content: CanvasContent,
+): Promise<Drawing | null> {
+  const db = await initDB();
+  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
+  const current: Drawing | undefined = await tx.store.get(id);
+  if (!current || (current.revision ?? 0) !== expectedRevision) {
+    await tx.done;
+    return null;
+  }
+  const saved = {
+    ...current,
+    ...content,
+    revision: expectedRevision + 1,
+    updatedAt: Date.now(),
+  };
+  await tx.store.put(saved);
+  await tx.done;
+  return saved;
+}
+
+export async function getCanvas(id: string): Promise<Drawing | undefined> {
+  return (await initDB()).get(DRAWINGS_STORE, id);
+}
+
+export async function readWorkspace(): Promise<{ drawings: Drawing[]; collections: Collection[] }> {
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, COLLECTIONS_STORE]);
+  const [drawings, collections] = await Promise.all([
+    tx.objectStore(DRAWINGS_STORE).getAll(),
+    tx.objectStore(COLLECTIONS_STORE).getAll(),
+  ]);
+  await tx.done;
+  return { drawings, collections };
+}
+
+export async function importWorkspace(drawings: Drawing[], collections: Collection[]) {
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, COLLECTIONS_STORE], "readwrite");
+  await Promise.all([
+    ...drawings.map((drawing) => tx.objectStore(DRAWINGS_STORE).add(drawing)),
+    ...collections.map((collection) => tx.objectStore(COLLECTIONS_STORE).add(collection)),
+  ]);
+  await tx.done;
 }
 
 export interface DrawingMetadata {
@@ -106,6 +156,7 @@ export interface DrawingMetadata {
   collectionIds: string[];
   createdAt: number;
   updatedAt: number;
+  searchText?: string;
 }
 
 export interface Collection {
@@ -144,6 +195,7 @@ export async function getDrawings(collectionId?: string): Promise<DrawingMetadat
       collectionIds: drawing.collectionIds,
       createdAt: drawing.createdAt,
       updatedAt: drawing.updatedAt,
+      searchText: drawing.searchText,
     });
     cursor = await cursor.continue();
   }

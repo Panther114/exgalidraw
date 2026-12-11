@@ -1,10 +1,13 @@
 {
-  "name": "excali",
+  "name": "exgalidraw",
   "private": true,
   "version": "1.8.0",
   "type": "module",
   "packageManager": "pnpm@10.25.0",
   "scripts": {
+    "dev": "pnpm page:dev",
+    "build": "pnpm --filter ./packages/page exec vite build && node scripts/build-offline.mjs",
+    "preview": "pnpm --filter ./packages/page exec vite preview",
     "page:dev": "pnpm --filter ./packages/page dev",
     "page:build": "BUILD_FOR_EXTENSION=1 pnpm --filter ./packages/page build",
     "local:dev": "pnpm --filter ./packages/local dev",

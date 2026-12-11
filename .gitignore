@@ -12,6 +12,8 @@ dist-ssr
 *.local
 packages/local/dist
 packages/page/dist
+packages/page/test-results/
+packages/page/playwright-report/
 packages/bridge/bin/
 
 # Editor directories and files

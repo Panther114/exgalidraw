@@ -26,6 +26,7 @@ export const useSlide = (excalidrawAPI: ExcalidrawImperativeAPI | null) => {
         typeof targetSlide.index === "number"
           ? targetSlide.index
           : slides.findIndex((slide) => slide.id === targetSlide.id);
+      if (!slides[index]) return;
       excalidrawAPI?.setViewport({
         target: slides[index].element,
         fit: "contain",

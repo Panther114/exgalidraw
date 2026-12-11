@@ -1,0 +1,174 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+const python = '@cache\ndef square(x):\n\t"""Keep the original indent."""\n\treturn x ** 2';
+
+async function writeText(page: Page, source: string) {
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(410, 285);
+  await page.locator(".excalidraw-wysiwyg").fill(source);
+  await page.keyboard.press("Escape");
+}
+
+async function download(page: Page, button: string) {
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: button }).click(),
+  ]);
+  const path = await file.path();
+  return readFile(path);
+}
+
+test("converts, edits, exports and restores Python code", async ({ page, context }) => {
+  const errors: string[] = [];
+  const remoteRequests: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (/^https?:/.test(request.url()) && !request.url().startsWith("http://127.0.0.1:4173/")) {
+      remoteRequests.push(request.url());
+    }
+  });
+  await page.goto("./");
+  const plainPython = python.replaceAll("\t", "    ");
+  await writeText(page, plainPython);
+  await page.mouse.click(425, 290, { button: "right" });
+  await page.getByRole("menuitem", { name: "Convert to code block" }).click();
+  const editor = page.getByRole("textbox", { name: "Code source" });
+  await expect(editor).toHaveValue(plainPython);
+  await expect(page.getByLabel("Language")).toHaveValue("python");
+  await editor.fill(python);
+  await page.getByRole("button", { name: "Save code block" }).click();
+  await expect(page.getByRole("button", { name: "Edit code" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Edit code" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Redo" }).click();
+  await page.mouse.dblclick(445, 330);
+  await expect(editor).toHaveValue(python);
+  await page.getByLabel("Theme", { exact: true }).selectOption("dark");
+  await page.getByRole("button", { name: "Save code block" }).click();
+  const svg = await download(page, "SVG image");
+  expect(svg.toString()).toContain("data:image/png");
+  const pdf = await download(page, "Presentation PDF");
+  expect(pdf.toString("ascii", 0, 5)).toBe("%PDF-");
+  const png = await download(page, "High-resolution PNG");
+  expect(png.readUInt32BE(0)).toBe(0x89504e47);
+  const plain = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(plain.elements[0]).toMatchObject({ type: "text", originalText: python });
+
+  await page.getByRole("button", { name: "New canvas" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await page.getByRole("tab").first().click();
+  await expect(page.getByRole("tab").first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
+  await page.mouse.dblclick(445, 330);
+  await expect(editor).toHaveValue(python);
+  await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("dark");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Selection", exact: true })).toBeVisible();
+  await page.mouse.dblclick(445, 330);
+  await expect(editor).toHaveValue(python);
+  expect(errors).toEqual([]);
+  expect(remoteRequests).toEqual([]);
+});
+
+test("persists fractional stroke width and restores a workspace backup", async ({ page, browser, baseURL }) => {
+  await page.goto("./");
+  await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await page.mouse.move(400, 280);
+  await page.mouse.down();
+  await page.mouse.move(590, 415);
+  await page.mouse.up();
+  const width = page.getByRole("spinbutton", { name: "Stroke width in pixels" });
+  await width.fill("3.75");
+  await width.press("Enter");
+  const board = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(board.elements[0]).toMatchObject({ type: "rectangle", strokeWidth: 3.75 });
+  const backup = await download(page, "Workspace backup");
+
+  const restored = await browser.newPage({ baseURL });
+  try {
+    await restored.goto("./");
+    await restored.getByRole("button", { name: "Board gallery", exact: true }).click();
+    await restored.locator("input[type=file]").setInputFiles({
+      name: "exgalidraw-workspace.zip", mimeType: "application/zip", buffer: backup,
+    });
+    await expect(restored.getByRole("listitem")).toHaveCount(2);
+    const importedTab = restored.getByRole("listitem").getByRole("button", { name: /Untitled canvas/ });
+    await importedTab.last().click();
+    await restored.getByRole("button", { name: "Close gallery" }).click();
+    const imported = JSON.parse((await download(restored, "Excalidraw drawing")).toString());
+    expect(imported.elements[0]).toMatchObject({ type: "rectangle", strokeWidth: 3.75 });
+  } finally {
+    await restored.close();
+  }
+});
+
+test("offers recovery when two windows edit the same board", async ({ page, context }) => {
+  await page.goto("./");
+  await writeText(page, "First saved edit");
+  const first = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(first.elements[0].originalText).toBe("First saved edit");
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("excali");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = reject;
+    });
+    try {
+      const values = await new Promise<{ searchText?: string }[]>((resolve, reject) => {
+        const request = db.transaction("drawings").objectStore("drawings").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = reject;
+      });
+      return values.some((value) => value.searchText?.includes("First saved edit"));
+    } finally { db.close(); }
+  })).toBe(true);
+  const other = await context.newPage();
+  await other.goto("./");
+  await other.getByRole("button", { name: "Selection", exact: true }).waitFor();
+  await page.mouse.dblclick(425, 290);
+  await page.locator(".excalidraw-wysiwyg").fill("Newer stored edit");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await page.getByRole("button", { name: "Board gallery", exact: true }).click();
+  await page.getByRole("textbox", { name: "Search boards" }).fill("Newer stored edit");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+
+  await other.mouse.dblclick(425, 290);
+  await other.locator(".excalidraw-wysiwyg").fill("Unsaved window edit");
+  await other.keyboard.press("Escape");
+  await expect(other.getByText("Newer version exists")).toBeVisible();
+  await other.getByRole("button", { name: "Save a copy" }).click();
+  await expect(other.getByRole("tab", { name: /recovered/ })).toBeVisible();
+  const copy = JSON.parse((await download(other, "Excalidraw drawing")).toString());
+  expect(copy.elements[0].originalText).toBe("Unsaved window edit");
+  await other.close();
+});
+
+test("accepts a local WOFF2 font from the compact workspace", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("./");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const input = page.getByLabel("Upload Code font");
+  await input.setInputFiles({
+    name: "invalid.woff2", mimeType: "font/woff2", buffer: Buffer.from("invalid"),
+  });
+  await expect(page.getByRole("button", { name: "Reload to apply fonts" })).toHaveCount(0);
+  await input.setInputFiles({
+    name: "Nunito.woff2", mimeType: "font/woff2",
+    buffer: await readFile(new URL("../public/fonts/Nunito/Nunito-Regular-XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhdTQ3j6zbXWjgeg.woff2", import.meta.url)),
+  });
+  await expect(page.getByText("Nunito.woff2")).toBeVisible();
+  await page.getByRole("button", { name: "Reload to apply fonts" }).click();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByText("Nunito.woff2")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -19,7 +19,7 @@ const generateThumbnailKey = (
   frameId: FrameId,
   elements: readonly ExcalidrawElement[]
 ) => {
-  const elementPosStr = elements.map((el) => `${el.x}${el.y}`).join(",");
+  const elementPosStr = elements.map((el) => `${el.id}:${el.versionNonce}`).join(",");
   return `${frameId}-${elementPosStr}`;
 };
 export const assembleSlides = (
@@ -28,7 +28,7 @@ export const assembleSlides = (
 ) => {
   const frames = elements.filter(isFrame) as ExcalidrawFrameElement[];
   frames.sort((a, b) => {
-    return a.customData?.[orderAttributeLabel] - b.customData?.[orderAttributeLabel];
+    return (a.customData?.[orderAttributeLabel] ?? Infinity) - (b.customData?.[orderAttributeLabel] ?? Infinity);
   });
 
   return Promise.all(
@@ -49,15 +49,16 @@ export const assembleSlides = (
           URL.revokeObjectURL(oldTHumbnail);
         }
         cachedSymbolKey.updatedKey = updatedKey;
-        const blob = await exportToBlob({
+        const blob = snapElement.length ? await exportToBlob({
           elements: snapElement,
           appState: {
             viewBackgroundColor: "transparent",
           },
           files,
-        });
-        thumbnail = URL.createObjectURL(blob);
-        cachedThumbnail.set(cachedSymbolKey, thumbnail);
+        }) : null;
+        thumbnail = blob ? URL.createObjectURL(blob) : undefined;
+        if (thumbnail) cachedThumbnail.set(cachedSymbolKey, thumbnail);
+        else cachedThumbnail.delete(cachedSymbolKey);
       } else {
         thumbnail = cachedThumbnail.get(cachedSymbolKey);
       }

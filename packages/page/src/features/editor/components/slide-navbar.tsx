@@ -17,16 +17,17 @@ import {updateFrameElements} from "../utils/excalidraw-api.helper";
 interface SlideQuickNavbarProps {
   close: () => void;
   excalidrawAPI: ExcalidrawImperativeAPI | null;
+  onReorder?: (ids: string[]) => void;
 }
 
-const SlideNavbar = ({ close, excalidrawAPI }: SlideQuickNavbarProps) => {
+const SlideNavbar = ({ close, excalidrawAPI, onReorder }: SlideQuickNavbarProps) => {
   const showSlideQuickNav = useAtomValue(showSlideQuickNavAtom);
   const orderedSlides = useAtomValue(slidesAtom);
   const { scrollToSlide } = useSlide(excalidrawAPI);
   const slideLength = useMemo(() => orderedSlides.length, [orderedSlides]);
 
   useEffect(() => {
-    if (!showSlideQuickNav && Array.isArray(slideIdOrderListRef.current)) {
+    if (!onReorder && !showSlideQuickNav && Array.isArray(slideIdOrderListRef.current)) {
       updateFrameElements(excalidrawAPI!, slideIdOrderListRef.current);
     }
   }, [showSlideQuickNav, slideLength]);
@@ -50,7 +51,7 @@ const SlideNavbar = ({ close, excalidrawAPI }: SlideQuickNavbarProps) => {
                 <SlideSortableList
                   initialSlides={orderedSlides}
                   onSlideClick={(slide) => scrollToSlide({ id: slide.id })}
-                  onOrderChange={(slideIdOrderList) => updateFrameElements(excalidrawAPI!, slideIdOrderList)}
+                  onOrderChange={onReorder ?? ((ids) => updateFrameElements(excalidrawAPI!, ids))}
                 />
               </div>
               <ScrollBar orientation="horizontal" />

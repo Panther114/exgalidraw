@@ -1,95 +1,30 @@
-# Excali Local
+# Exgalidraw
 
-[简体中文](./README.zh-CN.md)
+Exgalidraw is a single-user drawing workspace based on the offline [Excali Local](https://github.com/azzgo/excali-local) editor. It keeps the familiar Excalidraw canvas and adds document tabs, a searchable gallery, editable syntax-highlighted code blocks, precise stroke widths, and custom fonts.
 
-> A local-first, offline Excalidraw app that lives entirely in your browser.
+The public app is hosted on [GitHub Pages](https://panther114.github.io/exgalidraw/). Boards, images, and fonts are stored in the current browser profile. After the initial online load finishes caching, the app opens and edits drawings offline.
 
-<p align="center">
-  <img src="./.assets/new-banner.png" alt="Excali Local banner">
-</p>
+## Using the workspace
 
-Excali Local is a browser extension that brings **Excalidraw fully offline**: screenshot annotation, a complete local editor, a private gallery, and presentation mode — with no backend, no account, no uploads. Every drawing stays in your browser.
-
-## New in v1.8.0
-
-- **Realtime collaboration** — hostless, end-to-end-encrypted rooms over a relay you deploy yourself (a ~150-line partyserver reference on Cloudflare Workers; no Excali Local backend — the relay forwards ciphertext only). Team rooms are E2E to your org, private rooms E2E per room; file sync included. → [Collaboration Guide](docs/COLLAB.md) · [ADR 0003](docs/adr/0003-byo-relay-realtime-collab.md)
-
-## New in v1.7.0
-
-- **Import your gallery from a ZIP** — bring a previously exported archive (even one edited outside the app) back into your gallery.
-- **Agent-driven editing** — drive the active canvas from a CLI or an AI agent through the `excali-local` Skill and the `excali-bridge` daemon, over a local-only WebSocket. → [Agent Bridge Guide](docs/AGENT_BRIDGE.md)
-
-> Quick start (~1 min, silent, bilingual subtitles):
->
-> [![Agent Drive quick start — 1 minute, silent, with bilingual subtitles](https://img.youtube.com/vi/0ceYcxnoB9M/maxresdefault.jpg)](https://youtu.be/0ceYcxnoB9M)
-
-
-## Features
-
-- **Screenshot annotation** — capture a full page or select an area, then annotate it in Excalidraw.
-- **Offline editor** — the complete Excalidraw experience, no internet connection required.
-- **Gallery & collections** — save, organize, search, and manage drawings locally; export or import your drawings & collections as a ZIP archive.
-- **Presentation mode** — turn any drawing into a slide-based presentation.
-- **Custom fonts** — upload `.ttf`, `.woff`, or `.woff2` fonts, or use your system fonts, on an editor built from a fully-offline fork of Excalidraw 0.18.
-- **Direct `.excalidraw` file opening** — open files from any website or local folder in the editor.
-- **Keyboard shortcuts & dark mode** — fast access everywhere, easy on the eyes at night.
-
-## Install
-
-- [Chrome Web Store](https://chromewebstore.google.com/detail/excali-local/ebmgbhnihcbgpbcjnjeamnkkplnppddd)
-- [Firefox Add-ons](https://addons.mozilla.org/addon/excali-local)
-- [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/excali-local/kflccadkimelkkjcmedhhfbnnlbdggol)
-
-Demo: [YouTube](https://youtu.be/_aHWUz9Og-I) | [Bilibili](https://www.bilibili.com/video/BV1gJqnY3EAP)
-
-## How it works
-
-1. **Screenshot & annotate** — capture a full page or select an area, then annotate directly in Excalidraw.
-
-| Capture a full page | Select an area |
-|:-:|:-:|
-| <img src="./.assets/capture-tab.png" width="480px" /> | <img src="./.assets/select-area.png" width="480px" /> |
-
-2. **Edit & organize locally** — every drawing lives in your browser (IndexedDB). Group drawings into collections, search them, and export or import your drawings & collections as a ZIP archive.
-
-| Empty gallery sidebar | Gallery with a drawing |
-|:-:|:-:|
-| <img src="./.assets/gallery-sidebar-empty.png" width="480px" /> | <img src="./.assets/gallery-with-drawing.png" width="480px" /> |
-
-3. **Present** — turn drawings into slide presentations with simple navigation.
-
-<img src="./.assets/presentation-mode.png" />
-
-4. **Personalize** — upload your own fonts or use system font families (`.ttf`, `.woff`, `.woff2`).
-
-<img src="./.assets/FontFamily-Customization.png" />
-
-5. **Open `.excalidraw` files** — recognized files get an “Open with Excali Local” button that imports them instantly.
-
-<video src="https://github.com/user-attachments/assets/3be7b273-cac4-4fc8-ab03-5bb50eab8cd4" autoplay loop muted></video>
-
-6. **Drive the canvas from an agent or CLI** — enable agent access in the extension, install the Skill (`npx skills add azzgo/excali-local --skill excali-local -y`), and draw programmatically over the local WebSocket bridge. Full guide: [Agent Bridge Guide](docs/AGENT_BRIDGE.md).
-
-## See also
-
-Reference implementations consulted when building the agent-drive feature:
-
-- [smart-excalidraw-next](https://github.com/liujuntao123/smart-excalidraw-next) — a Next.js Excalidraw app with agent-driven canvas control.
-- [excalidraw-diagram-skill](https://github.com/coleam00/excalidraw-diagram-skill) — an agent skill for drawing Excalidraw diagrams.
+- Open or create drawings in the tab strip. Drag tabs to reorder them and use `Ctrl+Alt+Left` or `Ctrl+Alt+Right` to switch between them. Use `Control+Option` or `Command+Option` on macOS.
+- Right-click an unbound text box and choose **Convert to code block**. Choose a language and theme, then save. Double-click the block to edit it. The block stores editable source with its rendered preview. Hold Shift when right-clicking to reach the editor’s regular context menu.
+- Select a shape, line, arrow, or freehand stroke to enter an exact stroke width. Upload custom handwriting, regular, or code fonts from **Settings** and reload to apply them.
+- Create frames to make slides, click **Edit Slides** to arrange them, and click **Present** to navigate with the arrow keys. **Export** offers PNG, SVG, PDF, a compatible Excalidraw drawing, and a workspace backup.
+- Use the workspace ZIP to move editable code, font files, and other workspace data between browsers. Standard `.excalidraw` export writes code blocks as plain text so the drawings can open in upstream Excalidraw.
 
 ## Development
 
-Monorepo built with pnpm.
+Use Node 24 and the pnpm version pinned in `package.json`.
 
-```bash
-pnpm install        # install dependencies
-pnpm page:dev       # start the editor webapp
-pnpm page:build     # build the editor webapp
-pnpm local:build    # build the extension (then load .output/chrome-mv3 unpacked)
-pnpm local:tar      # archive build assets
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm typecheck:page
+pnpm page:test
+pnpm --filter ./packages/page exec playwright install chromium firefox
+pnpm --filter ./packages/page exec playwright test
 ```
 
----
+`pnpm build` produces the static site in `packages/page/dist`. Set `EXGALIDRAW_BASE` to a trailing-slash path to build for a subdirectory. The Pages workflow sets this to the GitHub repository path and runs the browser suite before publishing.
 
-*Screenshots from [unDraw](https://undraw.co/) — free illustrations for everyone.*
-
+See the [upstream release README](README.upstream.md) for the original extension, the [Excali Local license](LICENSE), and the [Excalidraw engine license](LICENSE.excalidraw).

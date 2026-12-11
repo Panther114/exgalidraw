@@ -1,0 +1,85 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { writeCanvas, type Drawing } from "../editor/utils/indexdb";
+import { canvasContent } from "./workspace-files";
+
+type Snapshot = [readonly ExcalidrawElement[], Partial<AppState>, BinaryFiles];
+export type SaveStatus = "Saved" | "Saving…" | "Save failed" | "Newer version exists";
+
+export function useCanvasSave(drawing: Drawing) {
+  const [status, setStatus] = useState<SaveStatus>("Saved");
+  const revision = useRef(drawing.revision ?? 0);
+  const lastSaved = useRef<Pick<Drawing, "elements" | "appState" | "files">>(drawing);
+  const latest = useRef<Snapshot | undefined>(undefined);
+  const active = useRef<Promise<boolean> | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const blocked = useRef(false);
+
+  const flush = useCallback(async (): Promise<boolean> => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    if (blocked.current) return false;
+    if (active.current) {
+      const success = await active.current;
+      return success && (latest.current ? flush() : true);
+    }
+    const snapshot = latest.current;
+    if (!snapshot) return true;
+    latest.current = undefined;
+    const content = canvasContent(...snapshot);
+    const saved = lastSaved.current;
+    if (content.elements === saved.elements && content.appState === saved.appState &&
+        content.files === saved.files) return true;
+    setStatus("Saving…");
+    active.current = (async () => {
+      try {
+        const record = await writeCanvas(drawing.id, revision.current, content);
+        if (!record) {
+          blocked.current = true;
+          latest.current ??= snapshot;
+          setStatus("Newer version exists");
+          return false;
+        }
+        revision.current = record.revision!;
+        lastSaved.current = content;
+        setStatus("Saved");
+        return true;
+      } catch {
+        latest.current ??= snapshot;
+        setStatus("Save failed");
+        return false;
+      } finally {
+        active.current = undefined;
+      }
+    })();
+    const success = await active.current;
+    return success && (latest.current ? flush() : true);
+  }, [drawing.id]);
+
+  const queue = useCallback((...snapshot: Snapshot) => {
+    latest.current = snapshot;
+    if (blocked.current || timer.current) return;
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      void flush();
+    }, 220);
+  }, [flush]);
+
+  useEffect(() => {
+    const saveWhenHidden = () => {
+      if (document.visibilityState === "hidden") void flush();
+    };
+    const preventUnsavedClose = (event: BeforeUnloadEvent) => {
+      if (latest.current || active.current) event.preventDefault();
+    };
+    document.addEventListener("visibilitychange", saveWhenHidden);
+    window.addEventListener("beforeunload", preventUnsavedClose);
+    return () => {
+      document.removeEventListener("visibilitychange", saveWhenHidden);
+      window.removeEventListener("beforeunload", preventUnsavedClose);
+    };
+  }, [flush]);
+
+  return { queue, flush, status, pending: () => latest.current };
+}

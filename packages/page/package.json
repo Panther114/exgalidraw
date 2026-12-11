@@ -29,9 +29,11 @@
     "collab-core": "workspace:*",
     "date-fns": "^4.1.0",
     "excali-shared": "workspace:*",
+    "highlight.js": "11.11.1",
     "i18next": "^26.3.6",
     "idb": "^8.0.0",
     "jotai": "^2.13.1",
+    "jspdf": "4.2.1",
     "jszip": "^3.10.1",
     "lucide-react": "^1.28.0",
     "nanoid": "^6.0.1",
@@ -47,6 +49,7 @@
     "tinycolor2": "^1.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",
     "@types/chrome": "^0.2.5",
