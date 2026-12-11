@@ -11,7 +11,7 @@ import SlideNavbar from "../editor/components/slide-navbar";
 import SlideNavigation from "../editor/components/slide-navigation";
 import { useSlide } from "../editor/hooks/use-slide";
 import { useUpdateSlides } from "../editor/hooks/use-update-slides";
-import { showSlideQuickNavAtom } from "../editor/store/presentation";
+import { showSlideQuickNavAtom, slideIdOrderListRef } from "../editor/store/presentation";
 import { orderAttributeLabel } from "../editor/type";
 import { KeyForLibraryItems, getLocalStorage, setLocalStorage } from "../editor/utils/local";
 import type { Drawing } from "../editor/utils/indexdb";
@@ -80,6 +80,9 @@ export function CanvasEditor({
   const setShowSlides = useSetAtom(showSlideQuickNavAtom);
   const area = useRef<HTMLDivElement>(null);
   const frames = useRef("");
+  useEffect(() => () => {
+    slideIdOrderListRef.current = null;
+  }, []);
   const initialData = useMemo(() => ({
     elements: restoreElements(JSON.parse(drawing.elements), null),
     appState: JSON.parse(drawing.appState),
