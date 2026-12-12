@@ -285,4 +285,6 @@ test("deletes a board from its options menu in a floating boards sidebar", async
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.locator(".boards-sidebar")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Boards" })).toBeVisible();
 });

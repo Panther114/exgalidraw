@@ -441,7 +441,8 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
       });
     }} />
     {settings && <Settings close={() => showSettings(false)} flush={flush} />}
-    {confirm && <WorkspaceDialog title={confirm.title} close={() => setConfirm(undefined)}>
+    {confirm && <WorkspaceDialog title={confirm.title} close={() => setConfirm(undefined)}
+      host={document.querySelector(".boards-sidebar")}>
       <div className="workspace-form">
         <p>{confirm.message}</p>
         <div className="workspace-dialog-actions">

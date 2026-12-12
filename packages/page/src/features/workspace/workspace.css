@@ -122,12 +122,13 @@
 
 /* ---------- Brand on the welcome screen ---------- */
 .excalidraw .exgalidraw-logo { display: flex; align-items: center; justify-content: center; gap: .875rem; }
-.excalidraw .exgalidraw-logo svg { flex: none; }
+.excalidraw .exgalidraw-logo svg { flex: none; color: #0ca678; }
+.excalidraw.theme--dark .exgalidraw-logo svg { color: #63e6be; }
 .excalidraw .exgalidraw-logo-text {
   font-family: Excalifont, Virgil, "Segoe Print", cursive; font-size: 2.75rem; line-height: 1;
-  color: #30258f; letter-spacing: .01em;
+  color: #087f5b; letter-spacing: .01em;
 }
-.excalidraw.theme--dark .exgalidraw-logo-text { color: #dcd8ff; }
+.excalidraw.theme--dark .exgalidraw-logo-text { color: #c3fae8; }
 
 /* ---------- Board title (top left, next to the menu) ---------- */
 .excalidraw .excalidraw-ui-top-left { display: flex; align-items: center; gap: .5rem; }

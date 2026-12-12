@@ -26,7 +26,7 @@
     "skill:check": "tsx scripts/check-skill-commands.ts",
     "sync:version": "bash ./scripts/sync-version.sh",
     "desktop:dev": "cd packages/desktop && pnpm exec tauri dev",
-    "desktop:build": "pnpm build && cd packages/desktop && pnpm exec tauri build",
+    "desktop:build": "node scripts/desktop-build.mjs",
     "bridge:build": "cd packages/bridge && go build -buildvcs=false -o bin/excali-bridge .",
     "bridge:test": "cd packages/bridge && go test ./...",
     "relay:dev": "tsx scripts/relay-dev.ts",
