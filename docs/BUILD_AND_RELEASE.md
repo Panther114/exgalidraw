@@ -21,6 +21,7 @@
 | `pnpm bridge:build` | `go build` the Go bridge daemon into `bridge/bin/` (gitignored).
 | `pnpm bridge:test` | `go test ./...` for the Go daemon. |
 | `pnpm skill:pack` | Cross-compile the daemon (4 static targets: darwin-arm64/amd64, linux-amd64, windows-amd64; CGO off, symbols stripped, reproducible via `-buildvcs=false`) + static-verify + refresh the committed `skills/excali-local/bin/` in place. |
+| `pnpm desktop:dev` / `desktop:build` | Tauri 2 desktop app (`packages/desktop`, not a workspace member). `desktop:build` builds the web editor (`pnpm build`, the same bundle as the web version) and packs it into a per-user NSIS installer at `packages/desktop/src-tauri/target/release/bundle/nsis/`. Needs Rust + MSVC Build Tools. Closing the window exits the process; there is no tray. |
 | `pnpm skill:check` | Zero-drift gate: the skill's documented commands == the wire contract. |
 
 > There is no `local:dev` script. For the editor UI use `page:dev`; for the full

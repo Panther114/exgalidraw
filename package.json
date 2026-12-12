@@ -25,6 +25,8 @@
     "skill:pack": "tsx scripts/skill-pack.ts",
     "skill:check": "tsx scripts/check-skill-commands.ts",
     "sync:version": "bash ./scripts/sync-version.sh",
+    "desktop:dev": "cd packages/desktop && pnpm exec tauri dev",
+    "desktop:build": "pnpm build && cd packages/desktop && pnpm exec tauri build",
     "bridge:build": "cd packages/bridge && go build -buildvcs=false -o bin/excali-bridge .",
     "bridge:test": "cd packages/bridge && go test ./...",
     "relay:dev": "tsx scripts/relay-dev.ts",
@@ -33,6 +35,7 @@
     "relay:integration": "tsx scripts/relay-integration.ts"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.1.2",
     "clsx": "^2.1.1",
     "excali-shared": "workspace:*",

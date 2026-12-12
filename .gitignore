@@ -44,3 +44,5 @@ packages/bridge/bin/
 
 # Claude Code local files
 .claude/
+packages/desktop/src-tauri/target/
+packages/desktop/src-tauri/gen/

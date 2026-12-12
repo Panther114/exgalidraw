@@ -38,7 +38,7 @@ async function boot() {
     } catch { /* Use the bundled monospace stack if the configured font fails. */ }
   }
   root.render(<><Workspace codeFont={codeFont} /><Toaster /></>);
-  if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  if (import.meta.env.PROD && "serviceWorker" in navigator && !("__TAURI_INTERNALS__" in window)) {
     void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)
       .catch((error) => console.warn("Offline caching could not start.", error));
   }

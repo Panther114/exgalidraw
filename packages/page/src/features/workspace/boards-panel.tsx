@@ -49,13 +49,18 @@ export function InlineName({ value, label, commit, cancel, className }: {
 function Menu({ anchor, close, children }: { anchor: HTMLElement; close: () => void; children: ReactNode }) {
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number }>();
+  // Mount inside the sidebar: Excalidraw closes a floating sidebar on any pointer press outside it,
+  // which unmounted the menu before its click landed (Delete/Rename silently did nothing).
+  const host = anchor.closest<HTMLElement>(".sidebar") ?? anchor.closest<HTMLElement>(".excalidraw") ?? document.body;
   useLayoutEffect(() => {
     const rect = anchor.getBoundingClientRect();
+    const origin = host.getBoundingClientRect();
     const height = menu.current?.offsetHeight ?? 0;
     const width = menu.current?.offsetWidth ?? 200;
     const top = rect.bottom + 4 + height > window.innerHeight ? Math.max(8, rect.top - height - 4) : rect.bottom + 4;
-    setPosition({ top, left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) });
-  }, [anchor]);
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    setPosition({ top: top - origin.top, left: left - origin.left });
+  }, [anchor, host]);
   useEffect(() => {
     const onPointer = (event: PointerEvent) => {
       if (!(event.target instanceof Node) || (!menu.current?.contains(event.target) && !anchor.contains(event.target))) close();
@@ -71,7 +76,6 @@ function Menu({ anchor, close, children }: { anchor: HTMLElement; close: () => v
     };
   }, [anchor, close]);
   useEffect(() => { menu.current?.querySelector<HTMLElement>("button, input")?.focus(); }, []);
-  const host = anchor.closest(".excalidraw") ?? document.body;
   return createPortal(<div ref={menu} role="menu" className="boards-menu"
     style={{ top: position?.top ?? -9999, left: position?.left ?? -9999 }}>{children}</div>, host);
 }

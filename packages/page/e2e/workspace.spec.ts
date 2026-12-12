@@ -275,3 +275,14 @@ test("migrates drawings and a shape library together", async ({ page }) => {
   const migrated = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(migrated.elements[0].originalText).toBe("Original Excalidraw drawing");
 });
+
+test("deletes a board from its options menu in a floating boards sidebar", async ({ page }) => {
+  await page.goto("/");
+  await openBoards(page);
+  await page.getByRole("button", { name: /^Options for / }).click();
+  await page.getByRole("menuitem", { name: "Delete board" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete board" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toBeHidden();
+});

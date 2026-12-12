@@ -122,7 +122,7 @@
 
 /* ---------- Brand on the welcome screen ---------- */
 .excalidraw .exgalidraw-logo { display: flex; align-items: center; justify-content: center; gap: .875rem; }
-.excalidraw .exgalidraw-logo svg { flex: none; filter: drop-shadow(0 4px 10px rgb(76 55 212 / .25)); }
+.excalidraw .exgalidraw-logo svg { flex: none; }
 .excalidraw .exgalidraw-logo-text {
   font-family: Excalifont, Virgil, "Segoe Print", cursive; font-size: 2.75rem; line-height: 1;
   color: #30258f; letter-spacing: .01em;
@@ -330,7 +330,7 @@
 
 /* Board options menu (mirrors Excalidraw's dropdown menu). */
 .excalidraw .boards-menu {
-  position: fixed; z-index: var(--zIndex-popup, 50); min-width: 12rem; max-height: 60vh; overflow-y: auto;
+  position: absolute; z-index: var(--zIndex-popup, 50); min-width: 12rem; max-height: 60vh; overflow-y: auto;
   padding: .5rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;
   border-radius: var(--border-radius-lg); background: var(--island-bg-color);
   box-shadow: var(--shadow-island); font-family: var(--ui-font);
