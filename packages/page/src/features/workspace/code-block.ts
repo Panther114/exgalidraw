@@ -52,6 +52,9 @@ export type CodeBlock = {
   /** "auto" follows the canvas theme (Excalidraw inverts SVG images in dark mode); the others are fixed. */
   theme: "auto" | "light" | "dark";
   lineNumbers: boolean;
+  /** Unscaled layout constraints. Blank rows never become source text. */
+  minWidth?: number;
+  minRows?: number;
 };
 
 /*
@@ -159,6 +162,8 @@ export function getCode(element: ExcalidrawElement): CodeBlock | undefined {
       source: code.source, language: code.language,
       theme: code.theme === "dark" || code.theme === "light" ? code.theme : "auto",
       lineNumbers: code.lineNumbers !== false,
+      minWidth: Number.isSafeInteger(code.minWidth) && code.minWidth > 0 ? code.minWidth : undefined,
+      minRows: Number.isSafeInteger(code.minRows) && code.minRows > 0 ? code.minRows : undefined,
     };
   }
 }
@@ -242,8 +247,8 @@ export function codeMetrics(code: CodeBlock, font: string) {
   const origin = code.lineNumbers ? gutter + CODE_GUTTER_GAP : CODE_PADDING_X;
   const contentWidth = lines.reduce((longest, line) => Math.max(longest, context.measureText(expandTabs(line)).width), 0);
   return {
-    width: Math.ceil(Math.max(160, origin + contentWidth + CODE_PADDING_X)),
-    height: CODE_PADDING_Y * 2 + lines.length * CODE_LINE_HEIGHT,
+    width: Math.ceil(Math.max(160, code.minWidth ?? 0, origin + contentWidth + CODE_PADDING_X)),
+    height: CODE_PADDING_Y * 2 + Math.max(lines.length, code.minRows ?? 0) * CODE_LINE_HEIGHT,
     gutter,
     origin,
   };
@@ -359,13 +364,15 @@ function renderPng(code: CodeBlock, font: string) {
   return { width, height, dataURL: canvas.toDataURL("image/png"), mimeType: "image/png" as const };
 }
 
+export function codeScale(element: ExcalidrawElement) {
+  const natural = element.customData?.exgalidrawCodeWidth;
+  return getCode(element) && typeof natural === "number" && natural > 0 ? element.width / natural : 1;
+}
+
 export function renderCode(element: ExcalidrawElement, code: CodeBlock, font = CODE_FONT_STACK) {
   if (code.source.length > 60_000) throw new Error("Split this snippet into smaller code blocks.");
   const rendered = font === CODE_FONT_STACK ? renderSvg(code, font) : renderPng(code, font);
-  // Keep any resize the user applied: the new block uses the previous scale.
-  const previousNatural = element.customData?.exgalidrawCodeWidth;
-  const scale = getCode(element) && typeof previousNatural === "number" && previousNatural > 0
-    ? element.width / previousNatural : 1;
+  const scale = codeScale(element);
   const fileId = crypto.randomUUID() as FileId;
   const file: BinaryFileData = {
     id: fileId,

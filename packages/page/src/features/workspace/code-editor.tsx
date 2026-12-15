@@ -4,7 +4,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   CODE_FONT_SIZE, CODE_LINE_HEIGHT, CODE_PADDING_X, CODE_PADDING_Y, CODE_GUTTER_GAP, CODE_RADIUS,
-  codeMetrics, codeTokens, languages, surfaceFor, tokenColor, tokenFontStyle, type CodeBlock,
+  codeMetrics, codeScale, codeTokens, languages, surfaceFor, tokenColor, tokenFontStyle, type CodeBlock,
 } from "./code-block";
 
 const SunIcon = <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden>
@@ -169,9 +169,6 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   const surface = surfaceFor(draft.theme);
   // Mirror Excalidraw's dark-mode treatment of adaptive (SVG) blocks.
   const inverted = draft.theme === "auto" && canvasTheme === "dark";
-  const natural = element.customData?.exgalidrawCodeWidth;
-  const blockScale = typeof natural === "number" && natural > 0 ? element.width / natural : 1;
-
   useEffect(() => {
     const reposition = () => {
       const next = anchor(api, element);
@@ -209,9 +206,7 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, []);
 
-  const scale = position.zoom * blockScale;
-  const left = Math.max(0, Math.min(position.x, window.innerWidth - 100));
-  const top = Math.max(0, Math.min(position.y, window.innerHeight - 52));
+  const scale = position.zoom * codeScale(element);
   const lineCount = source.split("\n").length;
   const shared = {
     paddingTop: CODE_PADDING_Y, paddingBottom: CODE_PADDING_Y,
@@ -223,12 +218,15 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
       if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest(".code-properties"))) finish();
     }}
     onPointerDown={(event) => event.stopPropagation()}
-    onWheel={(event) => event.stopPropagation()}
+    onWheel={(event) => {
+      // The editor is a sibling of Excalidraw, outside its wheel listener.
+      const canvas = editor.current?.closest(".canvas-host")?.querySelector("canvas.interactive");
+      canvas?.dispatchEvent(new WheelEvent("wheel", event.nativeEvent));
+    }}
     style={{
-      left, top,
-      width: Math.min(layout.width, (window.innerWidth - left) / scale),
-      height: Math.min(layout.height, (window.innerHeight - top) / scale),
-      transform: `scale(${scale})`,
+      left: position.x + layout.width * scale / 2, top: position.y + layout.height * scale / 2,
+      width: layout.width, height: layout.height,
+      transform: `translate(-50%, -50%) rotate(${element.angle}rad) scale(${scale})`,
       filter: inverted ? "invert(93%) hue-rotate(180deg)" : undefined,
       fontFamily: font, fontSize: CODE_FONT_SIZE, lineHeight: `${CODE_LINE_HEIGHT}px`,
       background: surface.background, borderColor: surface.border, borderRadius: CODE_RADIUS,

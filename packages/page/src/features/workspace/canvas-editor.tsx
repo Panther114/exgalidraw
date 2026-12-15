@@ -26,6 +26,7 @@ import type { Drawing } from "../editor/utils/indexdb";
 import { BrandLogo } from "./brand";
 import { InlineName } from "./boards-panel";
 import { getCode, parseFence, renderCode, toPlainText, type CodeBlock } from "./code-block";
+import { codeEdgeDrag } from "./code-resize";
 import { CodeEditor, CodeProperties } from "./code-editor";
 import { useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
@@ -174,6 +175,8 @@ export function CanvasEditor({
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: ExcalidrawElement }>({
     ids: "", width: null, stroke: false,
   });
+  const drag = useRef<{ pointer: number; resize: NonNullable<ReturnType<typeof codeEdgeDrag>> } | null>(null);
+  const [preview, setPreview] = useState<React.CSSProperties>();
   const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
@@ -466,6 +469,34 @@ export function CanvasEditor({
     onPointerDownCapture={(event) => {
       interacted.current = true;
       if (!(event.target instanceof Element) || !event.target.closest(".context-menu")) setMenu(null);
+      if (!api || !selection.code || editing || presentationMode || drag.current ||
+          !(event.target instanceof HTMLCanvasElement)) return;
+      const resize = codeEdgeDrag(selection.code, api.getAppState(), event.nativeEvent, codeFont);
+      if (!resize) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { pointer: event.pointerId, resize };
+    }}
+    onPointerMoveCapture={(event) => {
+      if (drag.current?.pointer !== event.pointerId) return;
+      event.stopPropagation();
+      setPreview(drag.current.resize(event.nativeEvent).preview);
+    }}
+    onLostPointerCapture={(event) => {
+      if (drag.current?.pointer !== event.pointerId) return;
+      drag.current = null;
+      setPreview(undefined);
+    }}
+    onPointerUpCapture={(event) => {
+      if (drag.current?.pointer !== event.pointerId) return;
+      event.stopPropagation();
+      const result = drag.current.resize(event.nativeEvent);
+      drag.current = null;
+      setPreview(undefined);
+      if (!result.changed) return;
+      try { updateCode(result.element, result.code); }
+      catch (error) { toast.error(error instanceof Error ? error.message : "Could not resize the code block."); }
     }}
     onContextMenuCapture={(event) => {
       const result = hit(event);
@@ -643,6 +674,7 @@ export function CanvasEditor({
       </>}
       <hr className="context-menu-item-separator" />
     </>, menuSlot)}
+    {preview && <div className="code-resize-preview" style={preview} />}
     {editing && api && <CodeEditor key={editing.element.id} api={api} element={editing.element}
       font={codeFont} canvasTheme={theme} close={() => edit(null)} initial={getCode(editing.element)!}
       discard={() => removeElement(editing.element.id)}

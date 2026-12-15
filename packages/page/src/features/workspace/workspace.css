@@ -202,8 +202,12 @@
 .excalidraw .code-properties-separator { width: 1px; height: 1.25rem; background: var(--default-border-color); margin: 0 .125rem; }
 
 /* ---------- Inline code editor ---------- */
+.code-resize-preview {
+  position: fixed; z-index: 5; pointer-events: none; outline: 1px solid var(--workspace-accent);
+  background: var(--workspace-hover); opacity: .65; border-radius: 8px;
+}
 .code-inline-editor {
-  position: fixed; z-index: 5; display: block; transform-origin: top left; box-sizing: border-box;
+  position: fixed; z-index: 5; display: block; box-sizing: border-box;
   border: 1px solid; tab-size: 4; text-align: left;
   box-shadow: 0 0 0 2px var(--code-caret), 0 12px 32px rgb(0 0 0 / .18);
 }

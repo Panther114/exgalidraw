@@ -326,3 +326,48 @@ test("deletes a board from its options menu in a floating boards sidebar", async
   await expect(page.locator(".boards-sidebar")).toBeVisible();
   await expect(page.getByRole("list", { name: "Boards" })).toBeVisible();
 });
+
+test("code edges add space, corners scale, and the editor pans past the viewport", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("toolbar-code").click();
+  const source = page.getByRole("textbox", { name: "Code source" });
+  const editor = page.locator(".code-inline-editor");
+  await source.fill("a = 1\nb = 2");
+  const initial = (await editor.boundingBox())!;
+  const { x, y, width, height } = initial;
+  await source.press("Escape");
+  const drag = async (left: number, top: number, dx: number, dy: number) => {
+    await page.mouse.move(left, top);
+    await page.mouse.down();
+    await page.mouse.move(left + dx, top + dy, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag(x + width, y + height / 2, 100, 0);
+  await drag(x + (width + 100) / 2, y + height, 0, 44);
+  await page.mouse.dblclick(x + 40, y + 20);
+  await expect(source).toHaveValue("a = 1\nb = 2");
+  const expanded = (await editor.boundingBox())!;
+  expect(expanded).toEqual({ x, y, width: width + 100, height: height + 44 });
+  await source.fill("a = 3");
+  await source.press("Escape");
+  await drag(x + expanded.width, y + expanded.height, expanded.width / 2, expanded.height / 2);
+  await page.mouse.dblclick(x + 40, y + 20);
+  await expect(source).toHaveValue("a = 3");
+  const scaled = (await editor.boundingBox())!;
+  expect(scaled.width / expanded.width).toBeCloseTo(1.5, 1);
+  expect(scaled.height / expanded.height).toBeCloseTo(1.5, 1);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(async () => (await editor.boundingBox())?.y).toBeLessThan(0);
+  await page.mouse.wheel(0, -600);
+  await expect.poll(async () => (await editor.boundingBox())?.y).toBeCloseTo(scaled.y, 0);
+  await source.press("Escape");
+  await drag(scaled.x, scaled.y + scaled.height / 2, -60, 0);
+  await drag(scaled.x + 80, scaled.y, 0, -33);
+  await page.mouse.dblclick(x + 40, y + 20);
+  await expect(source).toHaveValue("a = 3");
+  const resized = (await editor.boundingBox())!;
+  expect(resized.x).toBeCloseTo(scaled.x - 60, 0);
+  expect(resized.y).toBeCloseTo(scaled.y - 33, 0);
+  expect(resized.x + resized.width).toBeCloseTo(scaled.x + scaled.width, 0);
+  expect(resized.y + resized.height).toBeCloseTo(scaled.y + scaled.height, 0);
+});
