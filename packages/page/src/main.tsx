@@ -11,6 +11,12 @@ import { getFontConfig } from "excali-shared";
 
 initI18n();
 
+// Trackpad pinches arrive as Ctrl+wheel. Cancel browser zoom on the original
+// event even when an overlay forwards a copy to Excalidraw for canvas zoom.
+window.addEventListener("wheel", (event) => {
+  if (event.ctrlKey || event.metaKey) event.preventDefault();
+}, { capture: true, passive: false });
+
 // Inject custom fonts before Excalidraw initializes
 // This ensures CSS @font-face rules are available when Excalidraw tries to use fonts
 // Requirements: 1.1, 2.1, 4.1

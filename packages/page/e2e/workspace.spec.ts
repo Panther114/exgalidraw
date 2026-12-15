@@ -182,6 +182,21 @@ test("persists fractional stroke width and restores a workspace backup", async (
   }
 });
 
+test("wheel zoom over the inline code editor only zooms the canvas", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("toolbar-code").click();
+  const source = page.getByLabel("Code source");
+  const zoom = page.locator(".reset-zoom-button");
+  const wheel = (deltaY: number, ctrlKey: boolean) => source.evaluate((input, options) =>
+    input.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...options })),
+    { deltaY, ctrlKey });
+  expect(await wheel(-120, true)).toBe(false);
+  await expect.poll(async () => parseInt(await zoom.innerText())).toBeGreaterThan(100);
+  expect(await wheel(120, true)).toBe(false);
+  await expect.poll(async () => parseInt(await zoom.innerText())).toBeLessThanOrEqual(100);
+  expect(await wheel(20, false)).toBe(true);
+});
+
 test("Ctrl+wheel zooms the canvas without scaling the window", async ({ page, context, browserName }) => {
   test.skip(browserName !== "chromium", "Uses Chromium's native wheel input protocol");
   await page.goto("./");
