@@ -202,7 +202,7 @@
 .excalidraw .code-properties-separator { width: 1px; height: 1.25rem; background: var(--default-border-color); margin: 0 .125rem; }
 
 /* ---------- Inline code editor ---------- */
-.canvas-host:has(.code-inline-editor:not(.code-resize-preview), .code-scroll-selection:not([hidden])) canvas.interactive {
+.canvas-host:has(.code-inline-editor, .code-scroll-selection:not([hidden])) canvas.interactive {
   opacity: 0;
 }
 .code-scroll-selection {

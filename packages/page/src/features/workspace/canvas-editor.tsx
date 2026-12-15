@@ -176,8 +176,25 @@ export function CanvasEditor({
     ids: "", width: null, stroke: false,
   });
   type Resize = NonNullable<ReturnType<typeof codeEdgeDrag>>;
-  const drag = useRef<{ pointer: number; resize: Resize; original: ExcalidrawElement } | null>(null);
-  const [preview, setPreview] = useState<ReturnType<Resize>>();
+  const drag = useRef<{ pointer: number; resize: Resize; original: ExcalidrawElement; hidden: boolean } | null>(null);
+  const [preview, setPreview] = useState<ReturnType<Resize> & { pendingURL?: string }>();
+  useEffect(() => {
+    if (!preview?.pendingURL) return;
+    // addFiles starts an asynchronous image load. Keep the final preview over
+    // the canvas until the same normalized URL loads and the canvas repaints.
+    const image = new Image();
+    let frame: number;
+    const finish = () => setPreview(current => current === preview ? undefined : current);
+    image.onload = () => {
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+    };
+    image.onerror = finish;
+    image.src = preview.pendingURL;
+    return () => {
+      image.onload = image.onerror = null;
+      cancelAnimationFrame(frame);
+    };
+  }, [preview]);
   const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
@@ -246,14 +263,14 @@ export function CanvasEditor({
     },
   }), [api, save, editing, presentationMode]);
 
-  const updateElement = (element: ExcalidrawElement) => {
+  const updateElement = (element: ExcalidrawElement, opacity?: number) => {
     if (!api) return;
     const elements = api.getSceneElementsIncludingDeleted();
     const previous = elements.find((old) => old.id === element.id && !old.isDeleted);
     if (!previous) throw new Error("The canvas element is no longer available.");
     const changeType = previous.type !== element.type;
     const id = changeType ? crypto.randomUUID() : element.id;
-    const next = { ...element, id, link: previous.link, opacity: previous.opacity, boundElements: previous.boundElements };
+    const next = { ...element, id, link: previous.link, opacity: opacity ?? previous.opacity, boundElements: previous.boundElements };
     api.updateScene({
       elements: elements.flatMap((old): ExcalidrawElement[] => {
         if (old.id === previous.id) {
@@ -279,9 +296,11 @@ export function CanvasEditor({
   const updateCode = (element: ExcalidrawElement, code: CodeBlock) => {
     if (!api) return;
     const { image, file } = renderCode(element, code, codeFont);
+    // Excalidraw only starts caching files already referenced by the scene.
+    const next = updateElement(image as ExcalidrawElement, element.opacity);
     api.addFiles([file]);
     try { localStorage.setItem(LANGUAGE_KEY, code.language); } catch { /* Preference only. */ }
-    return updateElement(image as ExcalidrawElement);
+    return next;
   };
 
   const removeElement = (id: string) => {
@@ -319,12 +338,12 @@ export function CanvasEditor({
       const { image, file } = renderCode(base, {
         source: "", language: defaultLanguage(), theme: "auto", lineNumbers: true,
       }, codeFont);
-      api.addFiles([file]);
       api.updateScene({
         elements: [...api.getSceneElementsIncludingDeleted(), image as ExcalidrawElement],
         appState: { selectedElementIds: { [image.id]: true }, selectedGroupIds: {} },
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
+      api.addFiles([file]);
       api.setActiveTool({ type: "selection" });
       edit({ element: image as ExcalidrawElement });
     } catch (error) {
@@ -354,7 +373,7 @@ export function CanvasEditor({
      * scroll). Element-derived work only runs when the scene version or the
      * selection changes, which keeps large scenes responsive.
      */
-    // Provisional geometry is replaced by a single rendered file at pointer-up.
+    // Never autosave the temporarily hidden image during an edge drag.
     if (drag.current) return;
     const version = getSceneVersion(elements);
     const view = [state.scrollX, state.scrollY, state.zoom.value, state.viewBackgroundColor, state.gridModeEnabled,
@@ -446,17 +465,17 @@ export function CanvasEditor({
       <div className="context-menu-item__label">{label}</div>
       <kbd className="context-menu-item__shortcut">{shortcut}</kbd>
     </button>;
-  const showGeometry = (element: ExcalidrawElement) => {
+  const setDragOpacity = (element: ExcalidrawElement, opacity: number) => {
     if (!api) return;
     api.updateScene({
       elements: api.getSceneElementsIncludingDeleted().map(old => old.id === element.id
-        ? { ...element, version: old.version + 1, versionNonce: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1 }
+        ? { ...element, opacity, version: old.version + 1, versionNonce: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1 }
         : old),
       captureUpdate: CaptureUpdateAction.EVENTUALLY,
     });
   };
   const cancelDrag = () => {
-    if (drag.current) showGeometry(drag.current.original);
+    if (drag.current?.hidden) setDragOpacity(drag.current.original, drag.current.original.opacity);
     drag.current = null;
     setPreview(undefined);
   };
@@ -465,7 +484,11 @@ export function CanvasEditor({
   const menuCode = menuElement && getCode(menuElement);
 
   return <div className="canvas-host" ref={area} data-code-selected={!!selection.code}
-    onWheelCapture={event => { interacted.current = true; if (drag.current) event.stopPropagation(); }}
+    onWheelCapture={event => {
+      interacted.current = true;
+      if (drag.current) event.stopPropagation();
+      else if (preview) setPreview(undefined);
+    }}
     onDropCapture={() => { interacted.current = true; }}
     onPasteCapture={() => { interacted.current = true; }}
     onKeyDownCapture={(event) => {
@@ -492,6 +515,7 @@ export function CanvasEditor({
     }}
     onPointerDownCapture={(event) => {
       interacted.current = true;
+      if (preview && !drag.current) setPreview(undefined);
       if (!(event.target instanceof Element) || !event.target.closest(".context-menu")) setMenu(null);
       if (!api || !selection.code || editing || presentationMode || drag.current ||
           !(event.target instanceof HTMLCanvasElement)) return;
@@ -500,13 +524,18 @@ export function CanvasEditor({
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { pointer: event.pointerId, resize, original: selection.code };
+      drag.current = { pointer: event.pointerId, resize, original: selection.code, hidden: false };
     }}
     onPointerMoveCapture={(event) => {
       if (drag.current?.pointer !== event.pointerId) return;
       event.stopPropagation();
       const result = drag.current.resize(event.nativeEvent);
-      showGeometry({ ...result.element, ...result.size });
+      // Only the preview should paint during a drag. Keep the original
+      // dimensions intact for cancellation and for the final undo entry.
+      if (!drag.current.hidden) {
+        setDragOpacity(drag.current.original, 0);
+        drag.current.hidden = true;
+      }
       setPreview(result);
     }}
     onLostPointerCapture={(event) => {
@@ -520,9 +549,10 @@ export function CanvasEditor({
       if (!result.changed) return cancelDrag();
       try {
         const current = api?.getSceneElements().find(item => item.id === result.element.id);
-        updateCode({ ...result.element, version: current?.version ?? result.element.version }, result.code);
+        const next = updateCode({ ...result.element, version: current?.version ?? result.element.version }, result.code);
         drag.current = null;
-        setPreview(undefined);
+        const pendingURL = next?.type === "image" && next.fileId ? api?.getFiles()[next.fileId]?.dataURL : undefined;
+        setPreview(pendingURL ? { ...result, pendingURL } : undefined);
       } catch (error) {
         cancelDrag();
         toast.error(error instanceof Error ? error.message : "Could not resize the code block.");

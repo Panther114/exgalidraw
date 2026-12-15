@@ -48,9 +48,8 @@ export function codeEdgeDrag(element: ExcalidrawElement, state: AppState, start:
       code: next, scale: scale * zoom,
       element: { ...element, x: element.x + offsetX - dw / 2, y: element.y + offsetY - dh / 2 },
       changed: Math.abs(dw) + Math.abs(dh) > .01,
-      size: { width: element.width + dw, height: element.height + dh },
       preview: {
-        left: center.x + offsetX * zoom, top: center.y + offsetY * zoom,
+        left: center.x + offsetX * zoom, top: center.y + offsetY * zoom, opacity: element.opacity / 100,
         transform: `translate(-50%, -50%) rotate(${element.angle}rad)`,
       },
     };

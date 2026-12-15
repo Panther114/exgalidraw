@@ -389,8 +389,26 @@ test("previews actual code on both directions of an edge drag and undoes once", 
     await expect(preview).toHaveCSS("width", `${width + extra}px`);
     await expect(preview).toHaveCSS("font-size", "14px");
   }
+  // The old image must not be stretched behind the preview. Read the static
+  // canvas below it, then check the first frame exposed after pointer-up.
+  const canvas = page.locator("canvas.static");
+  const sample = { x: x + width + 30, y: y + height - 8 };
+  const background = await canvas.evaluate((node: HTMLCanvasElement, point) => {
+    const rect = node.getBoundingClientRect();
+    return node.getContext("2d")!.getImageData(point.x - rect.left, point.y - rect.top, 1, 1).data[0];
+  }, sample);
+  expect(background).toBe(255);
+  const handoff = canvas.evaluate((node: HTMLCanvasElement, point) => new Promise<number>(resolve => {
+    const rect = node.getBoundingClientRect();
+    const check = () => {
+      if (document.querySelector(".code-resize-preview")) return requestAnimationFrame(check);
+      resolve(node.getContext("2d")!.getImageData(point.x - rect.left, point.y - rect.top, 1, 1).data[0]);
+    };
+    check();
+  }), sample);
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
+  expect(await handoff).toBe(250);
   await page.getByRole("button", { name: "Undo" }).click();
   await page.mouse.dblclick(x + 65, y + 20);
   await expect(source).toHaveValue("x = 42\ny = 10");
