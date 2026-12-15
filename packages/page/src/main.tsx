@@ -21,6 +21,21 @@ window.addEventListener("wheel", (event) => {
 // This ensures CSS @font-face rules are available when Excalidraw tries to use fonts
 // Requirements: 1.1, 2.1, 4.1
 async function boot() {
+  // Chromium can restore a magnified visual viewport on reload. A fresh
+  // navigation resets pinch zoom. Only retry reloads, never the replacement.
+  const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  if (navigation?.type === "reload" && window.visualViewport && window.visualViewport.scale > 1) {
+    const original = location.href;
+    if (original.includes("#")) {
+      // A fragment alone would keep the same document and its magnification.
+      const temporary = new URL(original);
+      temporary.searchParams.append("resetViewport", "1");
+      history.replaceState(history.state, "", temporary);
+    }
+    location.replace(original);
+    return;
+  }
+
   const config = await injectCustomFonts();
   if (config) {
     initFontConfig({ ...config });

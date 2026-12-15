@@ -197,6 +197,23 @@ test("wheel zoom over the inline code editor only zooms the canvas", async ({ pa
   expect(await wheel(20, false)).toBe(true);
 });
 
+test("reload clears existing pinch magnification without changing the board URL", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's visual viewport emulation");
+  const client = await context.newCDPSession(page);
+  for (const path of ["./", "./?type=local#board"]) {
+    await page.goto(path);
+    await page.locator("canvas.interactive").waitFor();
+    const original = page.url();
+    const scale = () => page.evaluate(() => visualViewport?.scale);
+    await client.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    expect(await scale()).toBe(2);
+    await page.reload({ waitUntil: "commit" });
+    await page.locator("canvas.interactive").waitFor();
+    expect(await scale()).toBe(1);
+    expect(page.url()).toBe(original);
+  }
+});
+
 test("Ctrl+wheel zooms the canvas without scaling the window", async ({ page, context, browserName }) => {
   test.skip(browserName !== "chromium", "Uses Chromium's native wheel input protocol");
   await page.goto("./");
