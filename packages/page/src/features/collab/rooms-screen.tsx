@@ -35,13 +35,17 @@ export default function RoomsScreen({ lang }: RoomsScreenProps) {
   const [loaded, setLoaded] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RoomEntry | null>(null);
 
-  const refresh = useCallback(async () => {
-    setRooms(await listRooms());
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const entries = await listRooms();
+    if (signal?.aborted) return;
+    setRooms(entries);
     setLoaded(true);
   }, []);
 
   useEffect(() => {
-    void refresh();
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
   }, [refresh]);
 
   // 048: fp is a staleness signal against the CURRENT server config. No server
