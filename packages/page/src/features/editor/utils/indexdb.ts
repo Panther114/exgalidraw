@@ -7,6 +7,9 @@ const DB_VERSION = 4;
 const STORE_NAME = "files";
 const DRAWINGS_STORE = "drawings";
 const COLLECTIONS_STORE = "collections";
+// Only invalidate other windows after a transaction commits. Scene data stays in IndexedDB.
+export const workspaceChanges = typeof window !== "undefined" && window.BroadcastChannel
+  ? new BroadcastChannel("exgalidraw-workspace-v1") : null;
 const ROOMS_STORE = "rooms";
 const COLLAB_SESSION_STORE = "collab-session";
 
@@ -123,6 +126,7 @@ export async function writeCanvas(
   };
   await tx.store.put(saved);
   await tx.done;
+  workspaceChanges?.postMessage(id);
   return saved;
 }
 
@@ -147,6 +151,7 @@ export async function importWorkspace(drawings: Drawing[], collections: Collecti
     ...collections.map((collection) => tx.objectStore(COLLECTIONS_STORE).add(collection)),
   ]);
   await tx.done;
+  workspaceChanges?.postMessage(null);
 }
 
 export interface DrawingMetadata {
@@ -170,6 +175,7 @@ export async function saveDrawing(drawing: Drawing): Promise<void> {
   const tx = db.transaction(DRAWINGS_STORE, "readwrite");
   await tx.store.put(drawing);
   await tx.done;
+  workspaceChanges?.postMessage(drawing.id);
 }
 
 export async function getDrawings(collectionId?: string): Promise<DrawingMetadata[]> {
@@ -215,6 +221,7 @@ export async function updateDrawing(id: string, updates: Partial<Drawing>): Prom
   }
   
   await tx.done;
+  workspaceChanges?.postMessage(id);
 }
 
 /** Stores a board preview without changing its edit time or revision. */
@@ -233,6 +240,7 @@ export async function renameDrawing(id: string, name: string): Promise<void> {
   const existing = await tx.store.get(id);
   if (existing) await tx.store.put({ ...existing, name });
   await tx.done;
+  workspaceChanges?.postMessage(id);
 }
 
 export async function deleteDrawing(id: string): Promise<void> {
@@ -240,6 +248,7 @@ export async function deleteDrawing(id: string): Promise<void> {
   const tx = db.transaction(DRAWINGS_STORE, "readwrite");
   await tx.store.delete(id);
   await tx.done;
+  workspaceChanges?.postMessage(id);
 }
 
 export async function createCollection(collection: Collection): Promise<void> {
@@ -247,6 +256,7 @@ export async function createCollection(collection: Collection): Promise<void> {
   const tx = db.transaction(COLLECTIONS_STORE, "readwrite");
   await tx.store.put(collection);
   await tx.done;
+  workspaceChanges?.postMessage(null);
 }
 
 export async function updateCollection(id: string, updates: Partial<Collection>): Promise<void> {
@@ -259,6 +269,7 @@ export async function updateCollection(id: string, updates: Partial<Collection>)
   }
   
   await tx.done;
+  workspaceChanges?.postMessage(null);
 }
 
 export async function deleteCollection(id: string): Promise<void> {
@@ -266,6 +277,7 @@ export async function deleteCollection(id: string): Promise<void> {
   const tx = db.transaction(COLLECTIONS_STORE, "readwrite");
   await tx.store.delete(id);
   await tx.done;
+  workspaceChanges?.postMessage(null);
 }
 
 export async function getCollections(): Promise<Collection[]> {

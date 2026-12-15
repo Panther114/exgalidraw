@@ -6,6 +6,10 @@ Exgalidraw is a single-user drawing workspace based on the offline [Excali Local
 
 The public app is hosted on [GitHub Pages](https://panther114.github.io/exgalidraw/). Boards, images, and fonts are stored in the current browser profile. After the initial online load finishes caching, the app opens and edits drawings offline.
 
+On Windows, the installed app opens this site in a standalone Microsoft Edge window using the Default profile. Open the website in that same profile to share boards, fonts, and the library. Clearing site data affects both windows. Saved edits appear in other open windows automatically. If you edit the same board in both at once, choose **Save a copy** to preserve conflicting changes.
+
+To recover drawings from an older desktop installation, run `exgalidraw-desktop.exe --legacy-local` and export a workspace backup. The app keeps these drawings separate until you import them.
+
 ## Using the workspace
 
 - Open the **Boards** sidebar from the button in the top-right corner, the three-line menu, or the welcome screen. The sidebar lists every board with a thumbnail, supports search and collections, and can stay docked beside the canvas. The board menu (**•••**) offers **Rename**, **Duplicate**, collection membership, and **Delete board**.

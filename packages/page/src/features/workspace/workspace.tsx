@@ -16,6 +16,7 @@ import { useWorkspaceTheme } from "./use-workspace-theme";
 import {
   type Collection, type Drawing, type DrawingMetadata, createCollection, deleteCollection, deleteDrawing,
   getCanvas, getCollections, getDrawings, renameDrawing, saveDrawing, setThumbnail, updateCollection, updateDrawing,
+  workspaceChanges,
 } from "../editor/utils/indexdb";
 import {
   canvasThumbnail, exportBackup, exportCanvas, importBackup, importCanvasFile, newCanvas,
@@ -166,6 +167,54 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   }, [tabs, active]);
 
   const activeName = boards.find((board) => board.id === active?.id)?.name ?? active?.name ?? "Untitled canvas";
+  useEffect(() => {
+    if (!active) return;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const request = ++generation;
+      clearTimeout(timer);
+      timer = setTimeout(() => void reconcile(request).catch((error) => toast.error(describeError(error))), 100);
+    };
+    const reconcile = async (request: number) => {
+      const [drawings, groups, stored] = await Promise.all([getDrawings(), getCollections(), getCanvas(active.id)]);
+      if (request !== generation) return;
+      setBoards(drawings);
+      setCollections(groups);
+      selectCollection((id) => groups.some((group) => group.id === id) ? id : "");
+      // Never unmount a pending edit. Conflicting writes use the existing recovery UI.
+      const apply = () => {
+        if (request !== generation) return;
+        const current = canvas.current;
+        if (!current || (stored && (stored.revision ?? 0) <= current.revision())) return;
+        if (busy.current || current.busy() || document.querySelector(
+          ".exgalidraw-workspace :active, .canvas-host input:focus, .canvas-host [role=menu], dialog[open]",
+        )) {
+          timer = setTimeout(apply, 500);
+          return;
+        }
+        if (!stored) {
+          // The deleting window creates a replacement when the last board goes away.
+          if (drawings.length) retryLoad((value) => value + 1);
+          return;
+        }
+        const view = current.api()?.getAppState();
+        const state = JSON.parse(stored.appState);
+        if (view) Object.assign(state, { zoom: view.zoom, scrollX: view.scrollX, scrollY: view.scrollY });
+        setActive({ ...stored, appState: JSON.stringify(state) });
+        setInstance((value) => value + 1);
+      };
+      apply();
+    };
+    workspaceChanges?.addEventListener("message", schedule);
+    window.addEventListener("pageshow", schedule);
+    return () => {
+      generation++;
+      clearTimeout(timer);
+      workspaceChanges?.removeEventListener("message", schedule);
+      window.removeEventListener("pageshow", schedule);
+    };
+  }, [active]);
   useEffect(() => { document.title = `${activeName} · Exgalidraw`; }, [activeName]);
 
   const flush = useCallback(async () => (await canvas.current?.flush()) ?? true, []);

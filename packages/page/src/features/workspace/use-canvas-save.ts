@@ -38,6 +38,13 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => vo
       try {
         const record = await writeCanvas(drawing.id, revision.current, content);
         if (!record) {
+          // A stale viewport or tool preference must not block an incoming scene.
+          // Keep the revision stale so the pending refresh can load the committed board.
+          if (content.elements === saved.elements && content.files === saved.files &&
+              JSON.parse(content.appState).viewBackgroundColor === JSON.parse(saved.appState).viewBackgroundColor) {
+            setStatus("Saved");
+            return true;
+          }
           blocked.current = true;
           latest.current ??= snapshot;
           setStatus("Newer version exists");
@@ -95,5 +102,6 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => vo
   }, [flush]);
 
   const prime = useCallback((...snapshot: Snapshot) => { lastSaved.current = canvasContent(...snapshot); }, []);
-  return { queue, prime, flush, status, pending: () => latest.current };
+  return { queue, prime, flush, status, pending: () => latest.current,
+    revision: () => revision.current, busy: () => !!(latest.current || active.current) };
 }

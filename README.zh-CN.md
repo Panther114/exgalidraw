@@ -2,6 +2,10 @@
 
 [English](./README.md)
 
+在 Windows 上，桌面应用会使用 Microsoft Edge 的 Default 配置文件，在独立窗口中打开[网页版](https://panther114.github.io/exgalidraw/)。使用同一配置文件访问网站即可共享画板、字体和素材库。清除网站数据会同时影响两个窗口。保存后，其他窗口会自动显示更新。如果两个窗口同时编辑同一画板，请选择 **Save a copy** 保留冲突的修改。
+
+如需找回旧版桌面应用中的画板，请运行 `exgalidraw-desktop.exe --legacy-local` 并导出工作区备份。导入前，旧画板会单独保留。
+
 - 通过右上角的按钮、三横线菜单或欢迎页打开 **Boards** 侧边栏。侧边栏以缩略图列出所有画板，支持搜索和分组，并可固定在画布旁。画板菜单（**•••**）提供重命名、复制、分组设置和删除。
 - 点击左上角的画板名称，或在侧边栏中双击名称，即可重命名画板。按 `Ctrl+Alt+Left` 或 `Ctrl+Alt+Right` 切换近期打开的画板。macOS 可使用 `Control+Option` 或 `Command+Option`。
 - 通过工具栏中的代码工具、`Alt+C`、画布右键菜单或命令面板插入代码块。以 Markdown 代码围栏（如 ` ```python `）开头的文本框会自动转换为代码块；右键菜单中的 **Convert to code block** 可转换任意单独的文本框。

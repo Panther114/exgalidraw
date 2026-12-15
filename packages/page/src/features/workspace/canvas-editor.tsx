@@ -31,6 +31,8 @@ import { useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
 
 export interface CanvasHandle {
+  revision: () => number;
+  busy: () => boolean;
   flush: () => Promise<boolean>;
   api: () => ExcalidrawImperativeAPI | null;
   snapshot: () => ReturnType<typeof canvasContent> | undefined;
@@ -229,6 +231,8 @@ export function CanvasEditor({
   }, [drawing]);
 
   useImperativeHandle(handle, () => ({
+    revision: save.revision,
+    busy: () => save.busy() || !!editing || presentationMode || !!api?.getAppState().editingTextElement,
     flush: save.flush,
     api: () => api,
     snapshot: () => {
@@ -236,7 +240,7 @@ export function CanvasEditor({
       if (snapshot) return canvasContent(...snapshot);
       return api ? canvasContent(api.getSceneElements(), api.getAppState(), api.getFiles()) : undefined;
     },
-  }), [api, save]);
+  }), [api, save, editing, presentationMode]);
 
   const updateElement = (element: ExcalidrawElement) => {
     if (!api) return;

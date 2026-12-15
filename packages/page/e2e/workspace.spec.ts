@@ -182,6 +182,42 @@ test("persists fractional stroke width and restores a workspace backup", async (
   }
 });
 
+test("Ctrl+wheel zooms the canvas without scaling the window", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's native wheel input protocol");
+  await page.goto("./");
+  const zoom = page.locator(".reset-zoom-button");
+  await expect(zoom).toHaveText("100%");
+  const scale = () => page.evaluate(() => [devicePixelRatio, visualViewport?.scale]);
+  const original = await scale();
+  const client = await context.newCDPSession(page);
+  await page.mouse.move(420, 280);
+  await client.send("Input.dispatchMouseEvent", {
+    type: "mouseWheel", modifiers: 2, x: 420, y: 280, deltaX: 0, deltaY: -120,
+  });
+  await expect.poll(async () => parseInt(await zoom.innerText())).toBeGreaterThan(100);
+  expect(await scale()).toEqual(original);
+});
+
+test("refreshes a saved scene in another open window and preserves subsequent edits", async ({ page, context }) => {
+  await page.goto("./");
+  await page.getByTestId("main-menu-trigger").waitFor();
+  const other = await context.newPage();
+  await other.goto("./");
+  await other.getByTestId("main-menu-trigger").waitFor();
+  const firstCanvas = await other.locator(".canvas-host").elementHandle();
+  await writeText(page, "From web");
+  await firstCanvas.waitForElementState("hidden", { timeout: 8000 });
+  const received = JSON.parse((await download(other, "Excalidraw drawing")).toString());
+  expect(received.elements[0]?.originalText).toBe("From web");
+  const secondCanvas = await page.locator(".canvas-host").elementHandle();
+  await other.mouse.dblclick(425, 290);
+  await other.locator(".excalidraw-wysiwyg").fill("From desktop");
+  await other.keyboard.press("Escape");
+  await secondCanvas.waitForElementState("hidden", { timeout: 8000 });
+  const updated = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(updated.elements[0]?.originalText).toBe("From desktop");
+});
+
 test("offers recovery when two windows edit the same board", async ({ page, context }) => {
   await page.goto("./");
   await writeText(page, "First saved edit");
@@ -205,6 +241,9 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
   const other = await context.newPage();
   await other.goto("./");
   await other.getByRole("button", { name: "Selection", exact: true }).waitFor();
+  // Keep a real edit in progress while the first window commits its change.
+  await other.mouse.dblclick(425, 290);
+  await other.locator(".excalidraw-wysiwyg").waitFor();
   await page.mouse.dblclick(425, 290);
   await page.locator(".excalidraw-wysiwyg").fill("Newer stored edit");
   await page.keyboard.press("Escape");
@@ -213,7 +252,6 @@ test("offers recovery when two windows edit the same board", async ({ page, cont
   await page.getByRole("textbox", { name: "Search boards" }).fill("Newer stored edit");
   await expect(page.getByRole("list", { name: "Boards" }).getByRole("listitem")).toHaveCount(1);
 
-  await other.mouse.dblclick(425, 290);
   await other.locator(".excalidraw-wysiwyg").fill("Unsaved window edit");
   await other.keyboard.press("Escape");
   await expect(other.getByText("Newer version exists")).toBeVisible();
