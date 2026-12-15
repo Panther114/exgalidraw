@@ -23,7 +23,9 @@ const cacheName = ${JSON.stringify(cacheName)} + self.registration.scope;
 const urls = ${JSON.stringify(publicFiles)};
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(urls)));
+  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(urls.map((url) =>
+    new Request(new URL(url, self.registration.scope), { cache: "no-cache" })
+  ))));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
@@ -41,7 +43,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
     if (request.mode === "navigate") {
-      try { return await fetch(request); }
+      try { return await fetch(request, { cache: "no-cache" }); }
       catch { return (await cache.match("index.html", { ignoreVary: true })) ?? Response.error(); }
     }
     return (await cache.match(request, { ignoreSearch: true, ignoreVary: true })) ?? fetch(request);

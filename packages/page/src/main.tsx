@@ -39,7 +39,16 @@ async function boot() {
   }
   root.render(<><Workspace codeFont={codeFont} /><Toaster /></>);
   if (import.meta.env.PROD && "serviceWorker" in navigator && !("__TAURI_INTERNALS__" in window)) {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: "none" })
+      .then((registration) => {
+        // Long-lived desktop windows can stage a release without interrupting a draft.
+        const check = () => {
+          if (!document.hidden && navigator.onLine) void registration.update().catch(() => {});
+        };
+        window.addEventListener("online", check);
+        document.addEventListener("visibilitychange", check);
+        window.setInterval(check, 60 * 60 * 1000);
+      })
       .catch((error) => console.warn("Offline caching could not start.", error));
   }
 }
