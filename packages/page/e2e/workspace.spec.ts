@@ -371,3 +371,100 @@ test("code edges add space, corners scale, and the editor pans past the viewport
   expect(resized.x + resized.width).toBeCloseTo(scaled.x + scaled.width, 0);
   expect(resized.y + resized.height).toBeCloseTo(scaled.y + scaled.height, 0);
 });
+
+test("previews actual code on both directions of an edge drag and undoes once", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("toolbar-code").click();
+  const editor = page.locator(".code-inline-editor");
+  const source = page.getByLabel("Code source");
+  await source.fill("x = 42\ny = 10");
+  const { x, y, width, height } = (await editor.boundingBox())!;
+  await source.press("Escape");
+  await page.mouse.move(x + width, y + height / 2);
+  await page.mouse.down();
+  const preview = page.locator(".code-resize-preview");
+  for (const extra of [120, 60]) {
+    await page.mouse.move(x + width + extra, y + height / 2, { steps: 4 });
+    await expect(preview.locator(".code-preview")).toContainText("x = 42");
+    await expect(preview).toHaveCSS("width", `${width + extra}px`);
+    await expect(preview).toHaveCSS("font-size", "14px");
+  }
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.mouse.dblclick(x + 65, y + 20);
+  await expect(source).toHaveValue("x = 42\ny = 10");
+  await expect(editor).toHaveCSS("width", `${width}px`);
+});
+
+test("annotates selected code and lines without changing source or row spacing", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("toolbar-code").click();
+  const source = page.getByLabel("Code source");
+  const code = "def square(x):\n    return x ** 2\nprint(square(5))";
+  await source.fill(code);
+  const editor = page.locator(".code-inline-editor");
+  const { x, y, height } = (await editor.boundingBox())!;
+  await source.press("Control+Home");
+  await source.press("ArrowDown");
+  await source.press("End");
+  for (let i = 0; i < 6; i++) await source.press("Shift+ArrowLeft");
+  await page.getByRole("button", { name: "Annotate", exact: true }).click();
+  const label = page.getByLabel("Annotation text");
+  await label.fill("Square the input");
+  const mark = page.locator(".code-marks path");
+  await expect(mark).toHaveAttribute("fill", "#ffd43b");
+  const bounds = (await mark.boundingBox())!;
+  const caption = (await page.locator(".code-marks text").boundingBox())!;
+  expect(Math.abs(caption.x + caption.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(2);
+  await expect(page.locator(".code-marks text")).toHaveAttribute("fill", "#000000");
+  await page.getByRole("button", { name: "Outline", exact: true }).click();
+  await expect(mark).toHaveAttribute("stroke-width", "2");
+  await page.getByLabel("Stroke width", { exact: true }).selectOption("3");
+  await page.getByLabel("Annotation font").selectOption("Serif");
+  await expect(mark).toHaveAttribute("stroke-width", "3");
+  await expect(editor).toHaveCSS("height", `${height}px`);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await source.press("Escape");
+  await expect(source).toHaveCount(0);
+  await page.mouse.dblclick(x + 70, y + 20);
+  await expect(source).toHaveValue(code);
+  await page.mouse.click(x + 22, y + 42);
+  await page.getByRole("button", { name: "Edit annotation" }).click();
+  await expect(label).toHaveValue("Square the input");
+  await expect(page.getByLabel("Annotation font")).toHaveValue("Serif");
+  await page.getByRole("button", { name: "Remove annotation" }).click();
+  await expect(mark).toHaveCount(0);
+  await expect(source).toHaveValue(code);
+});
+
+test("keeps the selection aligned with the rendered code through consecutive wheel frames", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("toolbar-code").click();
+  const source = page.getByLabel("Code source");
+  await source.fill("x = 42");
+  const { x, y } = (await page.locator(".code-inline-editor").boundingBox())!;
+  await source.press("Escape");
+  await expect(page.locator(".code-inline-editor")).toHaveCount(0);
+  const gaps = await page.evaluate(async ({ x, y }) => {
+    const canvas = document.querySelector<HTMLCanvasElement>("canvas.static")!;
+    const input = document.querySelector<HTMLCanvasElement>("canvas.interactive")!;
+    const ctx = canvas.getContext("2d")!;
+    const rect = canvas.getBoundingClientRect();
+    const samples: number[] = [];
+    for (let frame = 0; frame < 12; frame++) {
+      input.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true,
+        deltaY: 8, clientX: x + 80, clientY: y + 12 }));
+      await new Promise(requestAnimationFrame);
+      const selection = document.querySelector(".code-scroll-selection");
+      if (!selection) continue;
+      // Find the top border on the white board, independently of app scroll state.
+      const strip = ctx.getImageData(x + 80 - rect.left, y - 120 - rect.top, 1, 150).data;
+      const first = strip.findIndex((value, i) => i % 4 === 0 && value < 254 && strip[i + 3] > 10);
+      samples.push(Math.abs(y - 120 + first / 4 - selection.getBoundingClientRect().top));
+    }
+    return samples;
+  }, { x, y });
+  expect(gaps.length).toBeGreaterThan(5);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(1);
+});

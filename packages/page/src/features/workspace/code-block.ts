@@ -1,3 +1,4 @@
+import { labelImage, noteLayout, paintNote, validAnnotation, type Annotation } from "./code-annotations";
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
@@ -55,6 +56,7 @@ export type CodeBlock = {
   /** Unscaled layout constraints. Blank rows never become source text. */
   minWidth?: number;
   minRows?: number;
+  annotations?: Annotation[];
 };
 
 /*
@@ -160,6 +162,8 @@ export function getCode(element: ExcalidrawElement): CodeBlock | undefined {
   if (code && typeof code.source === "string" && Object.hasOwn(languages, code.language)) {
     return {
       source: code.source, language: code.language,
+      annotations: Array.isArray(code.annotations)
+        ? code.annotations.filter((note: Annotation) => validAnnotation(note, code.source.length)) : undefined,
       theme: code.theme === "dark" || code.theme === "light" ? code.theme : "auto",
       lineNumbers: code.lineNumbers !== false,
       minWidth: Number.isSafeInteger(code.minWidth) && code.minWidth > 0 ? code.minWidth : undefined,
@@ -244,10 +248,23 @@ export function codeMetrics(code: CodeBlock, font: string) {
   const digits = context.measureText("0".repeat(Math.max(2, String(lines.length).length))).width;
   // Gutter: numbers right-aligned before a divider; code starts after a gap.
   const gutter = code.lineNumbers ? Math.ceil(CODE_PADDING_X * .75 + digits + CODE_GUTTER_GAP) : 0;
-  const origin = code.lineNumbers ? gutter + CODE_GUTTER_GAP : CODE_PADDING_X;
+  let origin = code.lineNumbers ? gutter + CODE_GUTTER_GAP : CODE_PADDING_X;
   const contentWidth = lines.reduce((longest, line) => Math.max(longest, context.measureText(expandTabs(line)).width), 0);
+  const placeNotes = () => code.annotations?.length
+    ? noteLayout(code.annotations, lines, text => context.measureText(expandTabs(text)).width,
+      origin, CODE_PADDING_Y, CODE_LINE_HEIGHT)
+    : { labels: [], marks: [] };
+  let notes = placeNotes();
+  // Reserve room to the left of short selections so even a long caption stays centered.
+  const inset = notes.labels.reduce((max, label) => Math.max(max, origin - label.x), 0);
+  if (inset > 0) {
+    origin += Math.ceil(inset);
+    notes = placeNotes();
+  }
+  const right = notes.labels.reduce((max, label) => Math.max(max, label.x + label.width), origin + contentWidth);
   return {
-    width: Math.ceil(Math.max(160, code.minWidth ?? 0, origin + contentWidth + CODE_PADDING_X)),
+    notes,
+    width: Math.ceil(Math.max(160, code.minWidth ?? 0, right + CODE_PADDING_X)),
     height: CODE_PADDING_Y * 2 + Math.max(lines.length, code.minRows ?? 0) * CODE_LINE_HEIGHT,
     gutter,
     origin,
@@ -283,11 +300,11 @@ function toBase64(text: string) {
  * only with the system monospace stack.
  */
 function renderSvg(code: CodeBlock, font: string) {
-  const { width, height, gutter, origin } = codeMetrics(code, font);
+  const { width, height, gutter, origin, notes } = codeMetrics(code, font);
   const surface = surfaceFor(code.theme);
   const lines = splitLines(code);
   const rows = lines.map((line, index) => {
-    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT;
+    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT - (notes.marks.length ? 3 : 0);
     let consumed = "";
     const spans = line.map((token) => {
       const prefix = expandTabs(consumed).length;
@@ -308,6 +325,11 @@ function renderSvg(code: CodeBlock, font: string) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
     `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="${CODE_RADIUS}" fill="${surface.background}" stroke="${surface.border}"/>` +
     divider +
+    notes.marks.map(({ path, note }) => note.mark === "outline"
+      ? `<path d="${path}" fill="none" stroke="${note.ink}" stroke-width="${note.stroke}" stroke-linejoin="round"/>`
+      : `<path d="${path}" fill="${note.ink}" opacity="${note.opacity / 100}"/>`).join("") +
+    notes.labels.map(({ note, x, y, width }) =>
+      `<image x="${x}" y="${y - 6}" width="${width}" height="12" href="${labelImage(note, width)}"/>`).join("") +
     `<g font-family="${escapeXml(font)}" font-size="${CODE_FONT_SIZE}" dominant-baseline="central" style="font-variant-ligatures:none">${rows}</g></svg>`;
   return {
     width, height, dataURL: `data:image/svg+xml;base64,${toBase64(svg)}`,
@@ -317,7 +339,7 @@ function renderSvg(code: CodeBlock, font: string) {
 
 /** Raster fallback for custom code fonts, which only the document can load. */
 function renderPng(code: CodeBlock, font: string) {
-  const { width, height, gutter, origin } = codeMetrics(code, font);
+  const { width, height, gutter, origin, notes } = codeMetrics(code, font);
   const surface = surfaceFor(code.theme);
   if (width > 8192 || height > 8192 || width * height > 8_000_000) {
     throw new Error("This snippet is too large for one canvas block. Split it into smaller blocks.");
@@ -341,9 +363,20 @@ function renderPng(code: CodeBlock, font: string) {
     ctx.strokeStyle = surface.divider;
     ctx.stroke();
   }
+  ctx.save();
+  ctx.lineJoin = "round";
+  for (const { path, note } of notes.marks) {
+    ctx.globalAlpha = note.mark === "outline" ? 1 : note.opacity / 100;
+    ctx.strokeStyle = ctx.fillStyle = note.ink;
+    ctx.lineWidth = note.stroke;
+    if (note.mark === "outline") ctx.stroke(new Path2D(path));
+    else ctx.fill(new Path2D(path));
+  }
+  ctx.restore();
+  for (const { note, x, y } of notes.labels) paintNote(ctx, note, x, y);
   ctx.textBaseline = "middle";
   splitLines(code).forEach((line, index) => {
-    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT;
+    const y = CODE_PADDING_Y + (index + .5) * CODE_LINE_HEIGHT - (notes.marks.length ? 3 : 0);
     if (code.lineNumbers) {
       ctx.font = `${CODE_FONT_SIZE}px ${font}`;
       ctx.textAlign = "right";

@@ -1,7 +1,9 @@
+import { AnnotationTools } from "./annotation-tools";
+import { moveAnnotations, noteFonts, type Annotation } from "./code-annotations";
 import { sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   CODE_FONT_SIZE, CODE_LINE_HEIGHT, CODE_PADDING_X, CODE_PADDING_Y, CODE_GUTTER_GAP, CODE_RADIUS,
   codeMetrics, codeScale, codeTokens, languages, surfaceFor, tokenColor, tokenFontStyle, type CodeBlock,
@@ -158,22 +160,29 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
 }) {
   const [source, setSource] = useState(initial.source);
   const [error, setError] = useState("");
-  const [scroll, setScroll] = useState([0, 0]);
+  const [notes, setNotes] = useState<Annotation[]>(() => initial.annotations ?? []);
+  const [range, setRange] = useState<[number, number]>();
+  const gutterStart = useRef<number | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    void document.fonts.load("8px Excalifont").then(() => setReady(true)).catch(() => {});
+  }, []);
   const [position, setPosition] = useState(() => anchor(api, element));
   const input = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const finished = useRef(false);
-  const draft = useMemo(() => ({ ...initial, source }), [initial, source]);
-  const tokens = useMemo(() => codeTokens(draft), [draft]);
-  const layout = useMemo(() => codeMetrics(draft, font), [draft, font]);
+  const draft = useMemo(() => ({ ...initial, source, annotations: notes }), [initial, source, notes]);
+
+  const layout = useMemo(() => codeMetrics(draft, font), [draft, font, ready]);
   const surface = surfaceFor(draft.theme);
   // Mirror Excalidraw's dark-mode treatment of adaptive (SVG) blocks.
   const inverted = draft.theme === "auto" && canvasTheme === "dark";
-  useEffect(() => {
+  useLayoutEffect(() => {
     const reposition = () => {
       const next = anchor(api, element);
       setPosition((old) => old.x === next.x && old.y === next.y && old.zoom === next.zoom ? old : next);
     };
+    reposition();
     return api.onChange(reposition);
   }, [api, element]);
 
@@ -188,7 +197,7 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
     if (finished.current) return;
     try {
       if (!source.trim()) discard();
-      else if (source !== initial.source) save(draft);
+      else if (source !== initial.source || JSON.stringify(notes) !== JSON.stringify(initial.annotations ?? [])) save(draft);
       finished.current = true;
       close();
     } catch (failure) {
@@ -198,7 +207,7 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   };
   const finishOutside = useEffectEvent((event: PointerEvent) => {
     if (event.target instanceof Element && !editor.current?.contains(event.target) &&
-        !event.target.closest(".code-properties")) finish();
+        !event.target.closest(".code-properties, .annotation-tools")) finish();
   });
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => finishOutside(event);
@@ -207,15 +216,33 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   }, []);
 
   const scale = position.zoom * codeScale(element);
-  const lineCount = source.split("\n").length;
-  const shared = {
-    paddingTop: CODE_PADDING_Y, paddingBottom: CODE_PADDING_Y,
-    paddingLeft: layout.origin, paddingRight: CODE_PADDING_X,
+  const shared = textPadding(layout);
+  const bounds = new DOMRect(position.x, position.y, Math.min(layout.width, 320) * scale, layout.height * scale);
+  const selectLine = (field: HTMLTextAreaElement, offset: number) => {
+    const lines = source.split("\n");
+    const line = Math.min(lines.length - 1, Math.max(0, Math.floor((offset - shared.paddingTop) / CODE_LINE_HEIGHT)));
+    gutterStart.current ??= line;
+    const first = Math.min(gutterStart.current, line);
+    const last = Math.max(gutterStart.current, line);
+    const start = first ? lines.slice(0, first).join("\n").length + 1 : 0;
+    const end = lines.slice(0, last + 1).join("\n").length;
+    field.setSelectionRange(start, end);
+    setRange([start, end]);
+  };
+  const selectRange = () => {
+    const field = input.current!;
+    if (document.activeElement !== field) return;
+    const { selectionStart: start, selectionEnd: end } = field;
+    setRange(start !== end || notes.some(n => n.start <= start && n.end > start) ? [start, end] : undefined);
+  };
+  const dismiss = () => {
+    setRange(undefined);
+    input.current?.focus({ preventScroll: true });
   };
 
-  return <div ref={editor} className="code-inline-editor" data-theme={draft.theme}
+  return <><div ref={editor} className="code-inline-editor" data-theme={draft.theme}
     onBlur={(event) => {
-      if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest(".code-properties"))) finish();
+      if (event.relatedTarget instanceof Element && !event.relatedTarget.closest(".code-properties, .annotation-tools")) finish();
     }}
     onPointerDown={(event) => event.stopPropagation()}
     onWheel={(event) => {
@@ -232,27 +259,37 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
       background: surface.background, borderColor: surface.border, borderRadius: CODE_RADIUS,
       ["--code-caret" as string]: surface.caret, ["--code-selection" as string]: surface.selection,
     }}>
-    <span className="code-inline-badge" aria-hidden>
+    {!range && <span className="code-inline-badge" aria-hidden>
       {languages[draft.language]} · Esc to finish
-    </span>
-    {draft.lineNumbers && <pre aria-hidden className="code-gutter"
-      style={{ width: layout.gutter, color: surface.gutter, borderColor: surface.divider,
-        paddingTop: CODE_PADDING_Y, paddingRight: CODE_GUTTER_GAP * .7 }}>
-      <span style={{ display: "block", transform: `translateY(-${scroll[1]}px)` }}>
-        {Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")}
-      </span>
-    </pre>}
-    <pre className="code-preview" aria-hidden style={shared}>
-      <span style={{ display: "block", transform: `translate(-${scroll[0]}px, -${scroll[1]}px)` }}>
-        {tokens.map((token, index) => <span key={index}
-          style={{ color: tokenColor(token, draft.theme), ...tokenFontStyle(token) }}>{token.text}</span>)}
-        {"\n "}
-      </span>
-    </pre>
+    </span>}
+    <CodeFace code={draft} layout={layout} />
     <textarea ref={input} aria-label="Code source" spellCheck={false}
       autoCapitalize="off" autoCorrect="off" autoComplete="off" wrap="off" value={source} style={shared}
-      onScroll={(event) => setScroll([event.currentTarget.scrollLeft, event.currentTarget.scrollTop])}
-      onChange={(event) => { setSource(event.target.value); setError(""); }}
+      onSelect={selectRange}
+      onPointerUp={selectRange}
+      onPointerDown={event => {
+        setRange(undefined);
+        if (!draft.lineNumbers || event.nativeEvent.offsetX > layout.gutter) return;
+        event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        selectLine(event.currentTarget, event.nativeEvent.offsetY);
+      }}
+      onPointerMove={event => {
+        if (gutterStart.current !== null) selectLine(event.currentTarget, event.nativeEvent.offsetY);
+      }}
+      onLostPointerCapture={() => { gutterStart.current = null; }}
+      onScroll={({ currentTarget }) => {
+        currentTarget.parentElement!.style.setProperty("--code-x", `${-currentTarget.scrollLeft}px`);
+        currentTarget.parentElement!.style.setProperty("--code-y", `${-currentTarget.scrollTop}px`);
+      }}
+      onChange={(event) => {
+        const next = event.currentTarget.value;
+        setNotes(moveAnnotations(notes, source, next));
+        setRange(undefined);
+        setSource(next);
+        setError("");
+      }}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
@@ -264,5 +301,84 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
         handleEditingKey(event, draft.language);
       }} />
     {error && <span className="code-error" role="alert">{error}</span>}
+  </div>
+    {range && <AnnotationTools range={range} notes={notes} change={setNotes} dismiss={dismiss} anchor={bounds} dark={draft.theme === "dark"} />}
+  </>;
+}
+
+type Layout = ReturnType<typeof codeMetrics>;
+
+function textPadding(layout: Layout) {
+  const shift = layout.notes.marks.length ? 3 : 0;
+  return { paddingTop: CODE_PADDING_Y - shift, paddingBottom: CODE_PADDING_Y + shift,
+    paddingLeft: layout.origin, paddingRight: CODE_PADDING_X };
+}
+
+function CodeFace({ code, layout }: { code: CodeBlock; layout: Layout }) {
+  const tokens = useMemo(() => codeTokens(code), [code.source, code.language]);
+  const surface = surfaceFor(code.theme);
+  const padding = textPadding(layout);
+  return <>
+    {code.lineNumbers && <pre aria-hidden className="code-gutter"
+      style={{ width: layout.gutter, color: surface.gutter, borderColor: surface.divider,
+        paddingTop: padding.paddingTop, paddingRight: CODE_GUTTER_GAP * .7 }}>
+      <span style={{ display: "block", transform: "translateY(var(--code-y, 0px))" }}>
+        {Array.from({ length: code.source.split("\n").length }, (_, index) => index + 1).join("\n")}
+      </span>
+    </pre>}
+    {layout.notes.marks.length > 0 && <svg className="code-marks" aria-hidden width="100%" height="100%">
+      {layout.notes.marks.map(({ path, note }, index) => note.mark === "outline"
+        ? <path key={index} d={path} fill="none" stroke={note.ink} strokeWidth={note.stroke} strokeLinejoin="round" />
+        : <path key={index} d={path} fill={note.ink} opacity={note.opacity / 100} />)}
+      {layout.notes.labels.map(({ note, x, y }, index) =>
+        <text key={index} x={x + 1} y={y} fill={note.color} dominantBaseline="central"
+          fontFamily={noteFonts[note.font]} fontSize={8}>{note.text}</text>)}
+    </svg>}
+    <pre className="code-preview" aria-hidden style={padding}>
+      <span style={{ display: "block", transform: "translate(var(--code-x, 0px), var(--code-y, 0px))" }}>
+        {tokens.map((token, index) => <span key={index}
+          style={{ color: tokenColor(token, code.theme), ...tokenFontStyle(token) }}>{token.text}</span>)}
+      </span>
+    </pre>
+  </>;
+}
+
+export function CodePreview({ code, font, scale, style, dark }: {
+  code: CodeBlock; font: string; scale: number; style: React.CSSProperties; dark: boolean;
+}) {
+  const layout = codeMetrics(code, font);
+  const surface = surfaceFor(code.theme);
+  return <div className="code-inline-editor code-resize-preview" aria-hidden style={{
+    ...style, width: layout.width, height: layout.height, transform: `${style.transform} scale(${scale})`,
+    background: surface.background, borderColor: surface.border, borderRadius: CODE_RADIUS,
+    fontFamily: font, fontSize: CODE_FONT_SIZE, lineHeight: `${CODE_LINE_HEIGHT}px`,
+    filter: dark && code.theme === "auto" ? "invert(93%) hue-rotate(180deg)" : undefined,
+  }}><CodeFace code={code} layout={layout} /></div>;
+}
+
+
+// Excalidraw paints its handles on a separate animation timer. During a pan,
+// position the outline in the same viewport update as the underlying image.
+export function ScrollingCodeSelection({ api, element }: {
+  api: ExcalidrawImperativeAPI; element: ExcalidrawElement;
+}) {
+  const [position, setPosition] = useState<ReturnType<typeof anchor>>();
+  useLayoutEffect(() => {
+    let idle: ReturnType<typeof setTimeout>;
+    const unsubscribe = api.onScrollChange(() => {
+      const state = api.getAppState();
+      if (!state.selectedElementIds[element.id] || state.viewModeEnabled || state.isResizing) return;
+      setPosition(anchor(api, element));
+      clearTimeout(idle);
+      idle = setTimeout(() => setPosition(undefined), 120);
+    });
+    return () => { clearTimeout(idle); unsubscribe(); setPosition(undefined); };
+  }, [api, element]);
+  if (!position) return null;
+  return <div className="code-scroll-selection" aria-hidden style={{
+    left: position.x, top: position.y, width: element.width * position.zoom,
+    height: element.height * position.zoom, transform: `rotate(${element.angle}rad)`,
+  }}>
+    <i /><i /><i /><i /><i />
   </div>;
 }

@@ -202,10 +202,54 @@
 .excalidraw .code-properties-separator { width: 1px; height: 1.25rem; background: var(--default-border-color); margin: 0 .125rem; }
 
 /* ---------- Inline code editor ---------- */
-.code-resize-preview {
-  position: fixed; z-index: 5; pointer-events: none; outline: 1px solid var(--workspace-accent);
-  background: var(--workspace-hover); opacity: .65; border-radius: 8px;
+.canvas-host:has(.code-inline-editor:not(.code-resize-preview), .code-scroll-selection:not([hidden])) canvas.interactive {
+  opacity: 0;
 }
+.code-scroll-selection {
+  position: fixed; pointer-events: none; outline: 1px solid #6965db; outline-offset: -1px;
+}
+.code-scroll-selection i {
+  position: absolute; width: 8px; height: 8px; box-sizing: border-box;
+  border: 1px solid #6965db; background: white; border-radius: 2px; transform: translate(-50%, -50%);
+}
+.code-scroll-selection i:nth-child(2), .code-scroll-selection i:nth-child(3) { left: 100%; }
+.code-scroll-selection i:nth-child(3), .code-scroll-selection i:nth-child(4) { top: 100%; }
+.code-scroll-selection i:last-child { top: -16px; left: 50%; border-radius: 50%; }
+
+.code-inline-editor.code-resize-preview {
+  pointer-events: none; box-shadow: none; outline: 1px solid var(--workspace-accent);
+}
+.code-marks {
+  pointer-events: none; position: absolute; inset: 0;
+  transform: translate(var(--code-x, 0px), var(--code-y, 0px));
+}
+.annotation-tools {
+  position: fixed; z-index: 8; color: var(--workspace-ink); font: 500 14px/1.3 Assistant, system-ui, sans-serif;
+  background: var(--workspace-surface); border: 1px solid var(--workspace-border); border-radius: 12px;
+  box-shadow: 0 4px 20px rgb(0 0 0 / .12), 0 1px 4px rgb(0 0 0 / .06);
+}
+.annotation-tools button, .annotation-panel label, .annotation-panel > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.annotation-tools button, .annotation-panel select, .annotation-panel input {
+  color: inherit; font: inherit; border-radius: 7px; min-width: 0; box-sizing: border-box;
+  background: var(--workspace-bg); border: 1px solid var(--workspace-border);
+  padding: 5px 8px; height: 31px;
+}
+.annotation-tools button { cursor: pointer; background: transparent; border: none; }
+.annotation-tools button:hover, .annotation-tools button[aria-pressed=true] {
+  background: var(--workspace-hover); color: var(--workspace-accent-hover);
+}
+.annotation-tools .annotation-add { padding: 0 12px; color: var(--workspace-accent); border-radius: 11px; }
+.annotation-panel { display: grid; gap: 8px; width: 288px; padding: 10px 12px 12px; box-sizing: border-box; }
+.annotation-panel select { flex: 1; cursor: pointer; }
+.annotation-panel label { margin-left: 8px; }
+.annotation-panel input[type=color] { width: 31px; padding: 3px; cursor: pointer; }
+.annotation-panel input[type=range] { flex: 1; padding: 0; accent-color: var(--workspace-accent); }
+.annotation-panel .annotation-done:hover { color: white; background: #5753d0; }
+.annotation-panel .annotation-done { color: white; background: #6965db; }
+.annotation-panel > div:last-child { border-top: 1px solid var(--workspace-border); padding-top: 8px; }
+.annotation-panel > input:focus { outline: 2px solid var(--workspace-accent); outline-offset: -1px; }
 .code-inline-editor {
   position: fixed; z-index: 5; display: block; box-sizing: border-box;
   border: 1px solid; tab-size: 4; text-align: left;

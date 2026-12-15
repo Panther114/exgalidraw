@@ -45,12 +45,12 @@ export function codeEdgeDrag(element: ExcalidrawElement, state: AppState, start:
     const offsetX = direction * (dw * cos - dh * sin) / 2;
     const offsetY = direction * (dh * cos + dw * sin) / 2;
     return {
-      code: next,
+      code: next, scale: scale * zoom,
       element: { ...element, x: element.x + offsetX - dw / 2, y: element.y + offsetY - dh / 2 },
       changed: Math.abs(dw) + Math.abs(dh) > .01,
+      size: { width: element.width + dw, height: element.height + dh },
       preview: {
         left: center.x + offsetX * zoom, top: center.y + offsetY * zoom,
-        width: (element.width + dw) * zoom, height: (element.height + dh) * zoom,
         transform: `translate(-50%, -50%) rotate(${element.angle}rad)`,
       },
     };

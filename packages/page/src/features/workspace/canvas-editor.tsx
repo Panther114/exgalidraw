@@ -27,7 +27,7 @@ import { BrandLogo } from "./brand";
 import { InlineName } from "./boards-panel";
 import { getCode, parseFence, renderCode, toPlainText, type CodeBlock } from "./code-block";
 import { codeEdgeDrag } from "./code-resize";
-import { CodeEditor, CodeProperties } from "./code-editor";
+import { CodeEditor, CodePreview, CodeProperties, ScrollingCodeSelection } from "./code-editor";
 import { useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
 
@@ -175,8 +175,9 @@ export function CanvasEditor({
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: ExcalidrawElement }>({
     ids: "", width: null, stroke: false,
   });
-  const drag = useRef<{ pointer: number; resize: NonNullable<ReturnType<typeof codeEdgeDrag>> } | null>(null);
-  const [preview, setPreview] = useState<React.CSSProperties>();
+  type Resize = NonNullable<ReturnType<typeof codeEdgeDrag>>;
+  const drag = useRef<{ pointer: number; resize: Resize; original: ExcalidrawElement } | null>(null);
+  const [preview, setPreview] = useState<ReturnType<Resize>>();
   const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
@@ -235,7 +236,7 @@ export function CanvasEditor({
 
   useImperativeHandle(handle, () => ({
     revision: save.revision,
-    busy: () => save.busy() || !!editing || presentationMode || !!api?.getAppState().editingTextElement,
+    busy: () => !!drag.current || save.busy() || !!editing || presentationMode || !!api?.getAppState().editingTextElement,
     flush: save.flush,
     api: () => api,
     snapshot: () => {
@@ -353,6 +354,8 @@ export function CanvasEditor({
      * scroll). Element-derived work only runs when the scene version or the
      * selection changes, which keeps large scenes responsive.
      */
+    // Provisional geometry is replaced by a single rendered file at pointer-up.
+    if (drag.current) return;
     const version = getSceneVersion(elements);
     const view = [state.scrollX, state.scrollY, state.zoom.value, state.viewBackgroundColor, state.gridModeEnabled,
       state.currentItemStrokeColor, state.currentItemBackgroundColor, state.currentItemFontFamily,
@@ -443,15 +446,36 @@ export function CanvasEditor({
       <div className="context-menu-item__label">{label}</div>
       <kbd className="context-menu-item__shortcut">{shortcut}</kbd>
     </button>;
+  const showGeometry = (element: ExcalidrawElement) => {
+    if (!api) return;
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map(old => old.id === element.id
+        ? { ...element, version: old.version + 1, versionNonce: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1 }
+        : old),
+      captureUpdate: CaptureUpdateAction.EVENTUALLY,
+    });
+  };
+  const cancelDrag = () => {
+    if (drag.current) showGeometry(drag.current.original);
+    drag.current = null;
+    setPreview(undefined);
+  };
+
   const menuElement = menu && menu.kind !== "canvas" ? menu.element : null;
   const menuCode = menuElement && getCode(menuElement);
 
   return <div className="canvas-host" ref={area} data-code-selected={!!selection.code}
-    onWheelCapture={() => { interacted.current = true; }}
+    onWheelCapture={event => { interacted.current = true; if (drag.current) event.stopPropagation(); }}
     onDropCapture={() => { interacted.current = true; }}
     onPasteCapture={() => { interacted.current = true; }}
     onKeyDownCapture={(event) => {
       interacted.current = true;
+      if (drag.current) {
+        event.stopPropagation();
+        event.preventDefault();
+        if (event.key === "Escape") cancelDrag();
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("input, textarea, select, dialog, [contenteditable]")) return;
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyC") {
@@ -476,27 +500,33 @@ export function CanvasEditor({
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { pointer: event.pointerId, resize };
+      drag.current = { pointer: event.pointerId, resize, original: selection.code };
     }}
     onPointerMoveCapture={(event) => {
       if (drag.current?.pointer !== event.pointerId) return;
       event.stopPropagation();
-      setPreview(drag.current.resize(event.nativeEvent).preview);
+      const result = drag.current.resize(event.nativeEvent);
+      showGeometry({ ...result.element, ...result.size });
+      setPreview(result);
     }}
     onLostPointerCapture={(event) => {
       if (drag.current?.pointer !== event.pointerId) return;
-      drag.current = null;
-      setPreview(undefined);
+      cancelDrag();
     }}
     onPointerUpCapture={(event) => {
       if (drag.current?.pointer !== event.pointerId) return;
       event.stopPropagation();
       const result = drag.current.resize(event.nativeEvent);
-      drag.current = null;
-      setPreview(undefined);
-      if (!result.changed) return;
-      try { updateCode(result.element, result.code); }
-      catch (error) { toast.error(error instanceof Error ? error.message : "Could not resize the code block."); }
+      if (!result.changed) return cancelDrag();
+      try {
+        const current = api?.getSceneElements().find(item => item.id === result.element.id);
+        updateCode({ ...result.element, version: current?.version ?? result.element.version }, result.code);
+        drag.current = null;
+        setPreview(undefined);
+      } catch (error) {
+        cancelDrag();
+        toast.error(error instanceof Error ? error.message : "Could not resize the code block.");
+      }
     }}
     onContextMenuCapture={(event) => {
       const result = hit(event);
@@ -674,7 +704,10 @@ export function CanvasEditor({
       </>}
       <hr className="context-menu-item-separator" />
     </>, menuSlot)}
-    {preview && <div className="code-resize-preview" style={preview} />}
+    {api && selection.code && !selection.code.locked && !presentationMode && !editing && !preview &&
+      <ScrollingCodeSelection api={api} element={selection.code} />}
+    {preview && <CodePreview code={preview.code} font={codeFont} style={preview.preview}
+      scale={preview.scale} dark={theme === "dark"} />}
     {editing && api && <CodeEditor key={editing.element.id} api={api} element={editing.element}
       font={codeFont} canvasTheme={theme} close={() => edit(null)} initial={getCode(editing.element)!}
       discard={() => removeElement(editing.element.id)}
