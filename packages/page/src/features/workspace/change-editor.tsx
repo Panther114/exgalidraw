@@ -43,8 +43,7 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
   const [state, setState] = useState(initial);
   const [composing, setComposing] = useState<string>();
   const [position, setPosition] = useState(() => anchor(api, element));
-  const [expanded, expand] = useState(false);
-  const preview = useRef<HTMLPreElement>(null);
+  const faceRef = useRef<HTMLPreElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const current = useRef(initial);
@@ -153,15 +152,35 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
     return api.onChange(reposition);
   }, [api, element]);
 
-  // Large passages must remain readable even when the original canvas box
-  // extends beyond the viewport. Keep the same textarea and selection.
-  useLayoutEffect(() => {
-    if (expanded || !editor.current) return;
-    const bounds = editor.current.getBoundingClientRect();
-    if (bounds.left < 0 || bounds.top < 30 || bounds.right > window.innerWidth || bounds.bottom > window.innerHeight) {
-      expand(true);
+  // Follow keyboard edits beyond the viewport by panning the canvas itself.
+  // Opening the editor, selecting text and scrolling by hand leave the view alone.
+  const followCaret = () => {
+    const textarea = field.current;
+    const preview = faceRef.current;
+    if (!textarea || !preview || textarea.selectionStart !== textarea.selectionEnd) return;
+    const { scrollX, scrollY, zoom, offsetLeft, offsetTop, width, height } = api.getAppState();
+    const bounds = preview.getBoundingClientRect();
+    if (bounds.left >= offsetLeft && bounds.top >= offsetTop &&
+        bounds.right <= offsetLeft + width && bounds.bottom <= offsetTop + height) return;
+    let offset = textarea.selectionStart;
+    const nodes = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      const length = node.textContent!.length;
+      if (offset > length || (offset === length && node.textContent!.endsWith("\n"))) {
+        offset -= length;
+        continue;
+      }
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      if (!rect.height) return;
+      const dx = Math.max(24 + offsetLeft - rect.left, 0) - Math.max(rect.right - offsetLeft - width + 24, 0);
+      const dy = Math.max(76 + offsetTop - rect.top, 0) - Math.max(rect.bottom - offsetTop - height + 58, 0);
+      if (dx || dy) api.updateScene({ appState: { scrollX: scrollX + dx / zoom.value, scrollY: scrollY + dy / zoom.value } });
+      break;
     }
-  }, [expanded, position, state, composing]);
+  };
 
   const finish = () => {
     if (finished.current) return;
@@ -195,10 +214,8 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
   }, [state, composing]);
 
   return <div ref={editor} className="change-inline-editor" data-theme={canvasTheme}
-    data-expanded={expanded}
     onPointerDown={(event) => event.stopPropagation()}
     onWheel={(event) => {
-      if (expanded) return;
       // The editor is a sibling of Excalidraw, outside its wheel listener.
       const canvas = editor.current?.closest(".canvas-host")?.querySelector("canvas.interactive");
       canvas?.dispatchEvent(new WheelEvent("wheel", event.nativeEvent));
@@ -207,20 +224,17 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
       fontFamily: textFontFamily(element.fontFamily), textAlign: element.textAlign,
       color: applyDarkModeFilter(element.strokeColor, canvasTheme === "dark"),
       ["--change-page" as string]: page,
-      ...(!expanded && {
-        left: position.x, top: position.y,
-        transformOrigin: `${element.width / 2}px ${element.height / 2}px`,
-        transform: `translate(${(position.zoom - 1) * element.width / 2}px, ${(position.zoom - 1) * element.height / 2}px) rotate(${element.angle}rad) scale(${position.zoom})`,
-        fontSize: element.fontSize,
-        lineHeight: `${element.fontSize * element.lineHeight}px`,
-        minWidth: element.width, minHeight: element.height,
-        whiteSpace: element.autoResize ? "pre" : "pre-wrap",
-        wordBreak: element.autoResize ? "normal" : "break-word",
-        width: element.autoResize ? undefined : element.width,
-      }),
+      left: position.x, top: position.y,
+      transformOrigin: `${element.width / 2}px ${element.height / 2}px`,
+      transform: `translate(${(position.zoom - 1) * element.width / 2}px, ${(position.zoom - 1) * element.height / 2}px) rotate(${element.angle}rad) scale(${position.zoom})`,
+      fontSize: element.fontSize,
+      lineHeight: `${element.fontSize * element.lineHeight}px`,
+      minWidth: element.width, minHeight: element.height,
+      whiteSpace: element.autoResize ? "pre" : "pre-wrap",
+      wordBreak: element.autoResize ? "normal" : "break-word",
+      width: element.autoResize ? undefined : element.width,
     }}>
-    <span className="change-inline-badge" aria-hidden>Changes on · Esc to finish</span>
-    <pre ref={preview} className="change-face" aria-hidden>
+    <pre ref={faceRef} className="change-face" aria-hidden>
       {face}{text.endsWith("\n") ? "\u200b" : ""}
     </pre>
     <textarea ref={field} aria-label="Text with tracked changes" spellCheck={false} defaultValue={initial.value}
@@ -230,7 +244,6 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
         if (!clickedInside.current && event.detail === 2) event.preventDefault();
         clickedInside.current = true;
       }}
-      onScroll={event => { if (preview.current) preview.current.scrollTop = event.currentTarget.scrollTop; }}
       onBlur={() => { if (document.hasFocus()) finish(); }}
       onInput={(event) => {
         // A composition rewrites the textarea value on every keystroke; it is
@@ -250,6 +263,7 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
         setComposing(undefined);
         track(event.currentTarget);
       }}
+      onKeyUp={followCaret}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing) return;

@@ -519,6 +519,20 @@ test("keeps the selection aligned with the rendered code through consecutive whe
   expect(Math.max(...gaps)).toBeLessThanOrEqual(1);
 });
 
+// Inspect actual scene pixels. A temporary DOM overlay must not be enough
+// to pass once the text editor closes.
+async function canvasMarks(page: Page) {
+  return page.locator("canvas.static").evaluate((canvas: HTMLCanvasElement) => {
+    const pixels = canvas.getContext("2d")!.getImageData(400, 260, 340, 65).data;
+    let red = 0, green = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] - pixels[i + 1] > 65) red++;
+      if (pixels[i + 1] - pixels[i] > 65) green++;
+    }
+    return { removed: red > 10, added: green > 10 };
+  });
+}
+
 test("tracks a revised passage across editing, export, reload and review", async ({ page }) => {
   await page.goto("./");
   const original = "The red cat sat here.";
@@ -529,7 +543,13 @@ test("tracks a revised passage across editing, export, reload and review", async
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
   const editor = page.getByRole("textbox", { name: "Text with tracked changes" });
+  const textPixels = () => page.locator("canvas.static").evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext("2d")!.getImageData(400, 260, 340, 65).data.join());
+  await expect(page.locator(".excalidraw-wysiwyg")).toHaveCount(0);
+  const before = await textPixels();
   await command("Enable changes");
+  await expect(editor).toHaveCount(0);
+  await expect.poll(async () => (await textPixels()) === before).toBe(true);
   await page.mouse.dblclick(425, 290);
   await expect(editor).toHaveValue(original);
   await expect(editor).toHaveJSProperty("selectionEnd", original.length);
@@ -544,12 +564,15 @@ test("tracks a revised passage across editing, export, reload and review", async
   await editor.press("Control+z");
   await expect(editor).toHaveValue(original);
   await editor.press("Control+y");
-  await editor.press("Escape");
+  await page.mouse.click(380, 420);
+  await expect(editor).toHaveCount(0);
+  await expect.poll(() => canvasMarks(page)).toEqual({ removed: true, added: true });
   const drawing = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(drawing.elements).toHaveLength(1);
   expect(drawing.elements[0].originalText).toBe(revised);
   expect(drawing.elements[0].customData.exgalidrawChanges.enabled).toBe(true);
   await command("Reject all changes");
+  await expect.poll(() => canvasMarks(page)).toEqual({ removed: false, added: false });
   await page.mouse.dblclick(425, 290);
   await expect(editor).toHaveValue(original);
   await expect(editor).toHaveJSProperty("selectionEnd", original.length);
@@ -575,6 +598,7 @@ test("tracks a revised passage across editing, export, reload and review", async
   await page.reload();
   const restored = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(restored.elements[0].customData.exgalidrawChanges.value).toBe(original);
+  await expect.poll(() => canvasMarks(page)).toEqual({ removed: true, added: false });
   await command("Reject all changes");
   await page.mouse.dblclick(425, 290);
   await editor.press("End");
@@ -594,15 +618,20 @@ test("keeps long revisions readable and aligned while scrolling", async ({ page 
   await page.getByRole("menuitem", { name: "Enable changes" }).click();
   await page.mouse.dblclick(425, 290);
   const editor = page.getByRole("textbox", { name: "Text with tracked changes" });
-  await editor.fill("A short note.\n" + "An additional paragraph. ".repeat(300));
-  await expect(editor).toBeInViewport({ ratio: 1 });
-  await editor.press("Control+End");
-  await editor.press("!");
-  await expect.poll(() => editor.evaluate(field => {
-    const face = field.previousElementSibling!;
-    return field.scrollTop > 0 && Math.abs(face.scrollTop - field.scrollTop) < 2 &&
-      Math.abs(face.scrollHeight - field.scrollHeight) < 2;
-  })).toBe(true);
-  await editor.press("Escape");
+  const initial = (await editor.boundingBox())!;
+  await editor.fill("A short note.\n" + "An additional paragraph.\n".repeat(80));
+  const long = (await editor.boundingBox())!;
+  expect(long.x).toBeCloseTo(initial.x);
+  expect(long.y).toBeCloseTo(initial.y);
+  expect(long.height).toBeGreaterThan(page.viewportSize()!.height);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("!");
+  await expect.poll(async () => {
+    const box = (await editor.boundingBox())!;
+    return box.y + box.height;
+  }).toBeLessThan(page.viewportSize()!.height);
+  await page.keyboard.press("Control+Home");
+  await expect.poll(async () => (await editor.boundingBox())!.y).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
 });

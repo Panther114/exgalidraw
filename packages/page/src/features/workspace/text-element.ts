@@ -1,5 +1,5 @@
 import { FONT_FAMILY, convertToExcalidrawElements } from "@excalidraw/excalidraw";
-import { EMPTY_PENDING } from "./text-changes";
+import { getChanges } from "./text-changes";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 
 /** The CSS font stack Excalidraw draws a text element with (its own helper is not exported). */
@@ -68,13 +68,15 @@ export function withText(element: ExcalidrawElement, text: string, customData: R
   if (element.type !== "text") throw new Error("Only text boxes can hold tracked changes.");
   const updated = { ...element, version: element.version + 1, customData, updated: Date.now(),
     versionNonce: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1 };
-  if (text === element.originalText) return updated;
-  if (text === EMPTY_PENDING) {
-    return { ...updated, text, originalText: text };
-  }
-  const wrapped = element.autoResize ? text : wrapText(text, `${element.fontSize}px ${textFontFamily(element.fontFamily)}`, element.width);
+  const displayed = getChanges({ ...updated, originalText: text })?.value ?? text;
+  const previous = getChanges(element)?.value ?? element.originalText;
+  // Toggling tracking alone must preserve the original layout exactly.
+  if (displayed === previous && text === element.originalText) return updated;
+  const wrap = (value: string) => element.autoResize ? value
+    : wrapText(value, `${element.fontSize}px ${textFontFamily(element.fontFamily)}`, element.width);
+  const wrapped = wrap(displayed);
   const [measured] = convertToExcalidrawElements([{
-    id: element.id, type: "text", x: 0, y: 0, text: wrapped, originalText: text,
+    id: element.id, type: "text", x: 0, y: 0, text: wrapped, originalText: displayed,
     fontSize: element.fontSize, fontFamily: element.fontFamily, lineHeight: element.lineHeight,
     textAlign: element.textAlign, verticalAlign: element.verticalAlign,
   }], { regenerateIds: false });
@@ -87,7 +89,7 @@ export function withText(element: ExcalidrawElement, text: string, customData: R
   const cos = Math.cos(element.angle);
   const sin = Math.sin(element.angle);
   return {
-    ...updated, text: wrapped, originalText: text, width, height,
+    ...updated, text: displayed === text ? wrapped : wrap(text), originalText: text, width, height,
     x: element.x + dx * cos - dy * sin - dx,
     y: element.y + dx * sin + dy * cos - dy,
   };

@@ -31,6 +31,29 @@ const localEditorFonts = {
   },
 };
 
+// The pinned csp.15 build has no custom text renderer API. Guard just its
+// fillText loop so the original caching, z-order and hit testing stay intact.
+// Keep both prebundling and production builds on the same paint path.
+const trackedText = {
+  name: "exgalidraw-tracked-text",
+  transform(source: string, id: string) {
+    id = id.replaceAll("\\", "/");
+    if (!id.includes("@excalidraw/excalidraw/dist/") || !id.endsWith(".js") ||
+        !source.includes("Unimplemented type") || !source.includes(".fillText(")) return;
+    const production = id.includes("/prod/");
+    const loop = production
+      ? "for(let d=0;d<s.length;d++)n.fillText(s[d],a,d*l+c);"
+      : "for (let index = 0; index < lines.length; index++) {\n          context.fillText(";
+    const args = production
+      ? "n,e,o,nE,l,c"
+      : "context,element,renderConfig,getWrappedTextLines,lineHeightPx,verticalOffset";
+    if (!source.includes(loop)) throw new Error("Check the tracked text hook against the Excalidraw renderer.");
+    const renderer = path.resolve(currentDir, "src/features/workspace/draw-changes.ts").replaceAll("\\", "/");
+    return "import { drawChanges as drawTrackedText } from " + JSON.stringify(renderer) + ";\n" +
+      source.replace(loop, "if (!drawTrackedText(" + args + ")) " + loop);
+  },
+};
+
 // https://vitejs.dev/config/
 export default defineConfig({
   base,
@@ -50,7 +73,8 @@ export default defineConfig({
       "@": path.resolve(currentDir, "src"),
     },
   },
-  plugins: [react(), tailwindcss(), localEditorFonts],
+  plugins: [trackedText, react(), tailwindcss(), localEditorFonts],
+  optimizeDeps: { rolldownOptions: { plugins: [trackedText] } },
   test: {
     environment: "happy-dom",
     include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
