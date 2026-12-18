@@ -202,7 +202,7 @@
 .excalidraw .code-properties-separator { width: 1px; height: 1.25rem; background: var(--default-border-color); margin: 0 .125rem; }
 
 /* ---------- Inline code editor ---------- */
-.canvas-host:has(.code-inline-editor, .code-scroll-selection:not([hidden])) canvas.interactive {
+.canvas-host:has(.code-inline-editor, .change-inline-editor, .code-scroll-selection:not([hidden])) canvas.interactive {
   opacity: 0;
 }
 .code-scroll-selection {
@@ -404,3 +404,39 @@
 }
 .excalidraw .workspace-exit-presentation:hover { background: var(--button-hover-bg); }
 .excalidraw .workspace-top-right { display: flex; gap: .5rem; align-items: center; }
+
+/* Tracked text uses identical layout metrics for the caret and review marks. */
+.change-inline-editor {
+  position: fixed; z-index: 5; width: max-content; background: var(--change-page);
+  box-shadow: 0 0 0 1px #818cf8; font-variant-ligatures: none;
+  --added: #087442; --removed: #b42332;
+}
+.change-inline-editor[data-theme=dark] { --added: #72efac; --removed: #ff929b; }
+.change-inline-badge {
+  position: absolute; bottom: calc(100% + 5px); left: 0; padding: 2px 8px;
+  background: #5145b7; color: white; border-radius: 5px; pointer-events: none;
+  font: 600 12px/18px system-ui, sans-serif; white-space: nowrap;
+}
+.change-face, .change-inline-editor textarea {
+  margin: 0; padding: 0; border: 0; font: inherit; text-align: inherit; letter-spacing: inherit;
+  white-space: inherit; word-break: inherit; overflow-wrap: inherit;
+}
+.change-face { pointer-events: none; min-height: 1lh; }
+.change-inline-editor textarea {
+  position: absolute; inset: 0; width: 100%; height: 100%; outline: none;
+  resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: #818cf8;
+}
+.change-inline-editor textarea::selection { background: rgb(110 132 245 / .3); color: transparent; }
+.change-insert { color: var(--added); text-decoration: underline; background: rgb(34 197 94 / .12); }
+.change-delete { color: var(--removed); text-decoration: line-through; background: rgb(244 63 94 / .12); }
+
+.change-inline-editor[data-expanded=true] {
+  inset: 12vh 8vw 8vh; width: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: clamp(16px, 2vw, 24px); line-height: 1.5;
+  box-shadow: 0 0 0 12px var(--change-page), 0 0 0 100vmax rgb(0 0 0 / .35);
+}
+.change-inline-editor[data-expanded=true] .change-face,
+.change-inline-editor[data-expanded=true] textarea {
+  height: 100%; overflow: hidden auto; scrollbar-width: thin;
+}

@@ -7,7 +7,7 @@ import {
   CaptureUpdateAction, CommandPalette, Excalidraw, Footer, getSceneVersion, MainMenu, restoreElements, Sidebar,
   viewportCoordsToSceneCoords, WelcomeScreen,
 } from "@excalidraw/excalidraw";
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { ExcalidrawElement, ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
 import { useSetAtom } from "jotai";
 import type { ThemePreference } from "./use-workspace-theme";
@@ -25,9 +25,15 @@ import { KeyForLibraryItems, getLocalStorage, setLocalStorage } from "../editor/
 import type { Drawing } from "../editor/utils/indexdb";
 import { BrandLogo } from "./brand";
 import { InlineName } from "./boards-panel";
+import { ChangeEditor } from "./change-editor";
 import { getCode, parseFence, renderCode, toPlainText, type CodeBlock } from "./code-block";
 import { codeEdgeDrag } from "./code-resize";
 import { CodeEditor, CodePreview, CodeProperties, ScrollingCodeSelection } from "./code-editor";
+import { withText } from "./text-element";
+import {
+  acceptAll, changeMode, EMPTY_PENDING, finalText, getChanges, hasPending, plain, rejectAll, withChanges, withoutChanges,
+  type ChangeState,
+} from "./text-changes";
 import { useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
 
@@ -171,6 +177,8 @@ export function CanvasEditor({
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [editing, edit] = useState<{ element: ExcalidrawElement } | null>(null);
+  const [changing, setChanging] = useState<{ element: ExcalidrawTextElement; state: ChangeState } | null>(null);
+  const changeOpen = useRef(false);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: ExcalidrawElement }>({
     ids: "", width: null, stroke: false,
@@ -253,7 +261,7 @@ export function CanvasEditor({
 
   useImperativeHandle(handle, () => ({
     revision: save.revision,
-    busy: () => !!drag.current || save.busy() || !!editing || presentationMode || !!api?.getAppState().editingTextElement,
+    busy: () => !!drag.current || save.busy() || !!editing || !!changing || presentationMode || !!api?.getAppState().editingTextElement,
     flush: save.flush,
     api: () => api,
     snapshot: () => {
@@ -261,7 +269,7 @@ export function CanvasEditor({
       if (snapshot) return canvasContent(...snapshot);
       return api ? canvasContent(api.getSceneElements(), api.getAppState(), api.getFiles()) : undefined;
     },
-  }), [api, save, editing, presentationMode]);
+  }), [api, save, editing, changing, presentationMode]);
 
   const updateElement = (element: ExcalidrawElement, opacity?: number) => {
     if (!api) return;
@@ -301,6 +309,43 @@ export function CanvasEditor({
     api.addFiles([file]);
     try { localStorage.setItem(LANGUAGE_KEY, code.language); } catch { /* Preference only. */ }
     return next;
+  };
+
+  /** Opens the change view of a text box whose change mode is on. */
+  const openChanges = useCallback((element: ExcalidrawElement) => {
+    if (element.type !== "text" || element.containerId || element.locked || !changeMode(element) || changeOpen.current) return;
+    changeOpen.current = true;
+    setChanging({ element, state: getChanges(element) ?? plain(element.originalText ?? element.text) });
+  }, []);
+
+  const closeChanges = useCallback(() => {
+    changeOpen.current = false;
+    setChanging(null);
+  }, []);
+
+  /** Writes the final text of a text box and its tracked history back to the scene. */
+  const commitChanges = (element: ExcalidrawElement, state: ChangeState) => {
+    const latest = api?.getSceneElements().find((item) => item.id === element.id);
+    if (!latest) throw new Error("The canvas element is no longer available.");
+    if (!state.value) return removeElement(latest.id);
+    updateElement(withText(latest, finalText(state) || EMPTY_PENDING, withChanges(latest.customData, state)));
+  };
+
+  /** Turning change mode off accepts every pending change: the text stays as edited. */
+  const setChangeMode = (element: ExcalidrawElement, enabled: boolean) => {
+    if (element.type !== "text") return;
+    const state = getChanges(element) ?? plain(element.originalText ?? element.text);
+    if (!enabled && !finalText(state)) return removeElement(element.id);
+    updateElement(withText(element, finalText(state), enabled
+      ? withChanges(element.customData, state) : withoutChanges(element.customData)));
+  };
+
+  const reviewChanges = (element: ExcalidrawElement, review: (state: ChangeState) => ChangeState) => {
+    const state = getChanges(element);
+    if (!state) return;
+    const next = review(state);
+    if (!next.value) return removeElement(element.id);
+    updateElement(withText(element, next.value, withChanges(element.customData, next)));
   };
 
   const removeElement = (id: string) => {
@@ -375,6 +420,19 @@ export function CanvasEditor({
      */
     // Never autosave the temporarily hidden image during an edge drag.
     if (drag.current) return;
+    const native = state.editingTextElement;
+    if (native && !changeOpen.current && !native.locked && changeMode(native)) {
+      const element = elements.find((item) => item.id === native.id);
+      if (element && changeMode(element)) {
+        // Excalidraw opened its own editor (a click on a selected box, or the text
+        // tool). Close it once it exists and swap in the change view.
+        queueMicrotask(() => {
+          if (changeOpen.current) return;
+          area.current?.querySelector(".excalidraw-wysiwyg")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          openChanges(element);
+        });
+      }
+    }
     const version = getSceneVersion(elements);
     const view = [state.scrollX, state.scrollY, state.zoom.value, state.viewBackgroundColor, state.gridModeEnabled,
       state.currentItemStrokeColor, state.currentItemBackgroundColor, state.currentItemFontFamily,
@@ -396,7 +454,7 @@ export function CanvasEditor({
       if (element.isDeleted) continue;
       if (state.selectedElementIds[element.id]) map.set(element.id, element);
       if (element.type === "frame" || element.frameId) frameKey += `${element.id}:${element.versionNonce},`;
-      if (sceneChanged && element.type === "text" && !element.containerId && !element.locked &&
+      if (sceneChanged && element.type === "text" && !element.containerId && !element.locked && !changeMode(element) &&
           element.id !== state.editingTextElement?.id && element.originalText?.trimStart().startsWith("```")) {
         fenced.push(element);
       }
@@ -418,7 +476,7 @@ export function CanvasEditor({
       frames.current = frameKey;
       updateSlides(elements.filter((element) => !element.isDeleted), files);
     }
-  }, [save.queue, save.prime, updateSlides]);
+  }, [openChanges, save.queue, save.prime, updateSlides]);
 
   const hit = (event: MouseEvent) => {
     if (!api || presentationMode || !(event.target instanceof HTMLCanvasElement)) return;
@@ -482,6 +540,8 @@ export function CanvasEditor({
 
   const menuElement = menu && menu.kind !== "canvas" ? menu.element : null;
   const menuCode = menuElement && getCode(menuElement);
+  const tracked = menuElement && changeMode(menuElement) && getChanges(menuElement);
+  const pending = tracked && hasPending(tracked);
 
   return <div className="canvas-host" ref={area} data-code-selected={!!selection.code}
     onWheelCapture={event => {
@@ -506,6 +566,18 @@ export function CanvasEditor({
         event.stopPropagation();
         insertCode();
         return;
+      }
+      if (event.key === "Enter" && api && !presentationMode && !changeOpen.current && !target?.closest("button")) {
+        // Excalidraw opens its own editor on Enter; a box in change mode opens the change view.
+        const selected = api.getAppState().selectedElementIds;
+        const ids = Object.keys(selected).filter((id) => selected[id]);
+        const element = ids.length === 1 ? api.getSceneElements().find((item) => item.id === ids[0]) : undefined;
+        if (element && changeMode(element)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openChanges(element);
+          return;
+        }
       }
       if (event.key === "Enter" && selection.code && !target?.closest("button")) {
         event.preventDefault();
@@ -574,6 +646,10 @@ export function CanvasEditor({
         event.preventDefault();
         event.stopPropagation();
         edit({ element });
+      } else if (element && changeMode(element)) {
+        event.preventDefault();
+        event.stopPropagation();
+        openChanges(element);
       }
     }}>
     <div className="canvas-body">
@@ -711,13 +787,20 @@ export function CanvasEditor({
     </div>
     {menu && menuSlot && createPortal(<>
       {menu.kind === "canvas" && menuItem("Insert code block", () => insertCode(menu.point), "Alt+C")}
-      {menu.kind === "text" && menuElement && menuItem("Convert to code block", () => {
-        const next = updateCode(menuElement, {
-          source: menuElement.type === "text" ? menuElement.originalText ?? menuElement.text : "",
-          language: defaultLanguage(), theme: "auto", lineNumbers: true,
-        });
-        if (next) edit({ element: next });
-      })}
+      {menu.kind === "text" && menuElement && <>
+        {menuItem(changeMode(menuElement) ? "Disable changes" : "Enable changes",
+          () => setChangeMode(menuElement, !changeMode(menuElement)))}
+        {pending && menuItem("Accept all changes", () => reviewChanges(menuElement, acceptAll))}
+        {pending && menuItem("Reject all changes", () => reviewChanges(menuElement, rejectAll))}
+        {menuItem("Convert to code block", () => {
+          // The code block starts from the final text; tracked history has no meaning there.
+          const next = updateCode({ ...menuElement, customData: withoutChanges(menuElement.customData) }, {
+            source: menuElement.type === "text" ? menuElement.originalText ?? menuElement.text : "",
+            language: defaultLanguage(), theme: "auto", lineNumbers: true,
+          });
+          if (next) edit({ element: next });
+        })}
+      </>}
       {menuCode && menuElement && <>
         {menuItem("Edit code", () => edit({ element: menuElement }), "Enter")}
         {menuItem("Copy code", () => {
@@ -742,5 +825,8 @@ export function CanvasEditor({
       font={codeFont} canvasTheme={theme} close={() => edit(null)} initial={getCode(editing.element)!}
       discard={() => removeElement(editing.element.id)}
       save={(code) => { updateCode(editing.element, code); }} />}
+    {changing && api && <ChangeEditor key={changing.element.id} api={api} element={changing.element}
+      initial={changing.state} canvasTheme={theme} close={closeChanges}
+      commit={(state) => commitChanges(changing.element, state)} />}
   </div>;
 }

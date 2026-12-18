@@ -1,0 +1,273 @@
+import { applyDarkModeFilter, sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
+import type { ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { textFontFamily } from "./text-element";
+import {
+  finalText, normalize, paste, reconcile, sameState, toRuns, type ChangeState, type Mark, type Selection, type Tracked,
+} from "./text-changes";
+
+const HISTORY_LIMIT = 200;
+const CLASS: Record<Mark, string> = { "=": "change-equal", "+": "change-insert", "-": "change-delete" };
+
+interface Snapshot {
+  state: ChangeState;
+  selection: Selection;
+}
+
+function anchor(api: ExcalidrawImperativeAPI, element: ExcalidrawTextElement) {
+  const state = api.getAppState();
+  const point = sceneCoordsToViewportCoords({ sceneX: element.x, sceneY: element.y }, state);
+  return { x: point.x, y: point.y, zoom: state.zoom.value };
+}
+
+function readSelection(field: HTMLTextAreaElement): Selection {
+  return { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+}
+
+/**
+ * The change view of a text box: every edit is shown as a redline instead of
+ * rewriting the text. A transparent textarea holds the same characters as the
+ * visible face — deleted ones included — so the caret and the selection line
+ * up with what is on screen.
+ */
+export function ChangeEditor({ api, element, initial, commit, close, canvasTheme }: {
+  api: ExcalidrawImperativeAPI;
+  element: ExcalidrawTextElement;
+  initial: ChangeState;
+  commit: (state: ChangeState) => void;
+  close: () => void;
+  canvasTheme: "light" | "dark";
+}) {
+  const [state, setState] = useState(initial);
+  const [composing, setComposing] = useState<string>();
+  const [position, setPosition] = useState(() => anchor(api, element));
+  const [expanded, expand] = useState(false);
+  const preview = useRef<HTMLPreElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const current = useRef(initial);
+  const before = useRef<{ selection: Selection; inputType: string } | undefined>(undefined);
+  const inComposition = useRef(false);
+  const undo = useRef<Snapshot[]>([]);
+  const redo = useRef<Snapshot[]>([]);
+  const clickedInside = useRef(false);
+  const finished = useRef(false);
+  const page = applyDarkModeFilter(api.getAppState().viewBackgroundColor, canvasTheme === "dark");
+
+  const apply = useCallback((result: Tracked, previous: Selection) => {
+    const textarea = field.current;
+    if (!textarea) return;
+    undo.current.push({ state: current.current, selection: previous });
+    if (undo.current.length > HISTORY_LIMIT) undo.current.shift();
+    redo.current = [];
+    current.current = result.state;
+    setState(result.state);
+    if (textarea.value !== result.state.value) textarea.value = result.state.value;
+    textarea.setSelectionRange(result.selection.start, result.selection.end, result.selection.direction ?? "none");
+  }, []);
+
+  const step = useCallback((direction: -1 | 1) => {
+    const textarea = field.current;
+    if (!textarea) return;
+    const source = direction < 0 ? undo.current : redo.current;
+    const target = direction < 0 ? redo.current : undo.current;
+    const snapshot = source.pop();
+    if (!snapshot) return;
+    target.push({ state: current.current, selection: readSelection(textarea) });
+    current.current = snapshot.state;
+    setState(snapshot.state);
+    textarea.value = snapshot.state.value;
+    textarea.setSelectionRange(snapshot.selection.start, snapshot.selection.end, snapshot.selection.direction ?? "none");
+  }, []);
+
+  const track = useCallback((textarea: HTMLTextAreaElement) => {
+    const raw = normalize(textarea.value);
+    if (raw !== textarea.value) textarea.value = raw;
+    const caret = readSelection(textarea);
+    const edit = before.current;
+    before.current = undefined;
+    const result = reconcile(current.current, raw, caret, edit);
+    if (result) apply(result, edit?.selection ?? caret);
+  }, [apply]);
+
+  useEffect(() => {
+    const textarea = field.current;
+    if (!textarea) return;
+    const onBeforeInput = (event: InputEvent) => {
+      if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+        event.preventDefault();
+        step(event.inputType === "historyUndo" ? -1 : 1);
+        return;
+      }
+      // A composition is reconciled as a whole, from the selection it started with.
+      if (!inComposition.current) before.current = { selection: readSelection(textarea), inputType: event.inputType };
+    };
+    const onCopy = (event: ClipboardEvent) => {
+      const selection = readSelection(textarea);
+      const { start, end } = selection;
+      if (!event.clipboardData || start === end) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const { value, marks } = current.current;
+      event.clipboardData.setData("text/plain", finalText({ value: value.slice(start, end), marks: marks.slice(start, end) }));
+      if (event.type === "cut") {
+        const result = reconcile(current.current, value.slice(0, start) + value.slice(end),
+          { start, end: start }, { selection, inputType: "deleteByCut" });
+        if (result) apply(result, selection);
+      }
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const selection = readSelection(textarea);
+      const result = paste(current.current, event.clipboardData?.getData("text/plain") ?? "", selection);
+      if (result) apply(result, selection);
+    };
+    textarea.addEventListener("beforeinput", onBeforeInput);
+    textarea.addEventListener("copy", onCopy);
+    textarea.addEventListener("cut", onCopy);
+    textarea.addEventListener("paste", onPaste);
+    return () => {
+      textarea.removeEventListener("beforeinput", onBeforeInput);
+      textarea.removeEventListener("copy", onCopy);
+      textarea.removeEventListener("cut", onCopy);
+      textarea.removeEventListener("paste", onPaste);
+    };
+  }, [apply, step]);
+
+  useEffect(() => {
+    const textarea = field.current;
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+  }, []);
+
+  useLayoutEffect(() => {
+    const reposition = () => {
+      const next = anchor(api, element);
+      setPosition((old) => old.x === next.x && old.y === next.y && old.zoom === next.zoom ? old : next);
+    };
+    reposition();
+    return api.onChange(reposition);
+  }, [api, element]);
+
+  // Large passages must remain readable even when the original canvas box
+  // extends beyond the viewport. Keep the same textarea and selection.
+  useLayoutEffect(() => {
+    if (expanded || !editor.current) return;
+    const bounds = editor.current.getBoundingClientRect();
+    if (bounds.left < 0 || bounds.top < 30 || bounds.right > window.innerWidth || bounds.bottom > window.innerHeight) {
+      expand(true);
+    }
+  }, [expanded, position, state, composing]);
+
+  const finish = () => {
+    if (finished.current) return;
+    try {
+      if (!sameState(current.current, initial)) commit(current.current);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The changes could not be saved.");
+      return;
+    }
+    finished.current = true;
+    close();
+  };
+  const finishOutside = useEffectEvent((event: PointerEvent) => {
+    if (event.target instanceof Element && !editor.current?.contains(event.target)) finish();
+  });
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => finishOutside(event);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
+
+  const text = composing ?? state.value;
+  const face = useMemo(() => {
+    if (composing !== undefined) return composing;
+    let offset = 0;
+    return toRuns(state.marks).map(([mark, length], index) => {
+      const run = state.value.slice(offset, offset + length);
+      offset += length;
+      return <span key={index} className={CLASS[mark]}>{run}</span>;
+    });
+  }, [state, composing]);
+
+  return <div ref={editor} className="change-inline-editor" data-theme={canvasTheme}
+    data-expanded={expanded}
+    onPointerDown={(event) => event.stopPropagation()}
+    onWheel={(event) => {
+      if (expanded) return;
+      // The editor is a sibling of Excalidraw, outside its wheel listener.
+      const canvas = editor.current?.closest(".canvas-host")?.querySelector("canvas.interactive");
+      canvas?.dispatchEvent(new WheelEvent("wheel", event.nativeEvent));
+    }}
+    style={{
+      fontFamily: textFontFamily(element.fontFamily), textAlign: element.textAlign,
+      color: applyDarkModeFilter(element.strokeColor, canvasTheme === "dark"),
+      ["--change-page" as string]: page,
+      ...(!expanded && {
+        left: position.x, top: position.y,
+        transformOrigin: `${element.width / 2}px ${element.height / 2}px`,
+        transform: `translate(${(position.zoom - 1) * element.width / 2}px, ${(position.zoom - 1) * element.height / 2}px) rotate(${element.angle}rad) scale(${position.zoom})`,
+        fontSize: element.fontSize,
+        lineHeight: `${element.fontSize * element.lineHeight}px`,
+        minWidth: element.width, minHeight: element.height,
+        whiteSpace: element.autoResize ? "pre" : "pre-wrap",
+        wordBreak: element.autoResize ? "normal" : "break-word",
+        width: element.autoResize ? undefined : element.width,
+      }),
+    }}>
+    <span className="change-inline-badge" aria-hidden>Changes on · Esc to finish</span>
+    <pre ref={preview} className="change-face" aria-hidden>
+      {face}{text.endsWith("\n") ? "\u200b" : ""}
+    </pre>
+    <textarea ref={field} aria-label="Text with tracked changes" spellCheck={false} defaultValue={initial.value}
+      onMouseDown={event => {
+        // The first click on a selected box may open the editor. The second
+        // click belongs to that gesture, not a word selection in the field.
+        if (!clickedInside.current && event.detail === 2) event.preventDefault();
+        clickedInside.current = true;
+      }}
+      onScroll={event => { if (preview.current) preview.current.scrollTop = event.currentTarget.scrollTop; }}
+      onBlur={() => { if (document.hasFocus()) finish(); }}
+      onInput={(event) => {
+        // A composition rewrites the textarea value on every keystroke; it is
+        // reconciled once, when the composition ends.
+        if (inComposition.current) {
+          setComposing(event.currentTarget.value);
+          return;
+        }
+        track(event.currentTarget);
+      }}
+      onCompositionStart={(event) => {
+        inComposition.current = true;
+        before.current = { selection: readSelection(event.currentTarget), inputType: "insertCompositionText" };
+      }}
+      onCompositionEnd={(event) => {
+        inComposition.current = false;
+        setComposing(undefined);
+        track(event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing) return;
+        const command = event.ctrlKey || event.metaKey;
+        if (event.key === "Escape" || (event.key === "Enter" && command)) {
+          event.preventDefault();
+          finish();
+          return;
+        }
+        if (command && !event.altKey && event.key.toLowerCase() === "z") {
+          event.preventDefault();
+          step(event.shiftKey ? 1 : -1);
+          return;
+        }
+        if (command && !event.altKey && event.key.toLowerCase() === "y") {
+          event.preventDefault();
+          step(1);
+        }
+      }} />
+  </div>;
+}

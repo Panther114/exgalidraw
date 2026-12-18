@@ -518,3 +518,91 @@ test("keeps the selection aligned with the rendered code through consecutive whe
   expect(gaps.length).toBeGreaterThan(5);
   expect(Math.max(...gaps)).toBeLessThanOrEqual(1);
 });
+
+test("tracks a revised passage across editing, export, reload and review", async ({ page }) => {
+  await page.goto("./");
+  const original = "The red cat sat here.";
+  const revised = "The blue cats sat here!";
+  await writeText(page, original);
+  const command = async (name: string) => {
+    await page.mouse.click(425, 290, { button: "right" });
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const editor = page.getByRole("textbox", { name: "Text with tracked changes" });
+  await command("Enable changes");
+  await page.mouse.dblclick(425, 290);
+  await expect(editor).toHaveValue(original);
+  await expect(editor).toHaveJSProperty("selectionEnd", original.length);
+  await editor.evaluate((field, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    // Firefox discards the DataTransfer passed to a synthetic ClipboardEvent.
+    field.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData }));
+  }, revised);
+  await expect(page.locator(".change-delete")).toHaveText(["red", "."]);
+  await expect(page.locator(".change-insert")).toHaveText(["blue", "s", "!"]);
+  await editor.press("Control+z");
+  await expect(editor).toHaveValue(original);
+  await editor.press("Control+y");
+  await editor.press("Escape");
+  const drawing = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(drawing.elements).toHaveLength(1);
+  expect(drawing.elements[0].originalText).toBe(revised);
+  expect(drawing.elements[0].customData.exgalidrawChanges.enabled).toBe(true);
+  await command("Reject all changes");
+  await page.mouse.dblclick(425, 290);
+  await expect(editor).toHaveValue(original);
+  await expect(editor).toHaveJSProperty("selectionEnd", original.length);
+  await editor.press("Backspace");
+  await expect(page.locator(".change-delete")).toHaveText(original);
+  await editor.press("Escape");
+  // "Saved" can still describe the previous revision during the debounce.
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("excali");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = reject;
+    });
+    try {
+      const drawings = await new Promise<{ elements: string }[]>((resolve, reject) => {
+        const request = db.transaction("drawings").objectStore("drawings").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = reject;
+      });
+      return JSON.parse(drawings[0].elements)[0]?.customData?.exgalidrawChanges?.runs;
+    } finally { db.close(); }
+  })).toEqual([["-", original.length]]);
+  await page.reload();
+  const restored = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(restored.elements[0].customData.exgalidrawChanges.value).toBe(original);
+  await command("Reject all changes");
+  await page.mouse.dblclick(425, 290);
+  await editor.press("End");
+  await editor.press("Backspace");
+  await editor.press("!");
+  await editor.press("Control+Enter");
+  await command("Accept all changes");
+  await command("Disable changes");
+  await page.mouse.dblclick(425, 290);
+  await expect(page.locator(".excalidraw-wysiwyg")).toHaveValue("The red cat sat here!");
+});
+
+test("keeps long revisions readable and aligned while scrolling", async ({ page }) => {
+  await page.goto("./");
+  await writeText(page, "A short note.");
+  await page.mouse.click(425, 290, { button: "right" });
+  await page.getByRole("menuitem", { name: "Enable changes" }).click();
+  await page.mouse.dblclick(425, 290);
+  const editor = page.getByRole("textbox", { name: "Text with tracked changes" });
+  await editor.fill("A short note.\n" + "An additional paragraph. ".repeat(300));
+  await expect(editor).toBeInViewport({ ratio: 1 });
+  await editor.press("Control+End");
+  await editor.press("!");
+  await expect.poll(() => editor.evaluate(field => {
+    const face = field.previousElementSibling!;
+    return field.scrollTop > 0 && Math.abs(face.scrollTop - field.scrollTop) < 2 &&
+      Math.abs(face.scrollHeight - field.scrollHeight) < 2;
+  })).toBe(true);
+  await editor.press("Escape");
+  await expect(editor).toHaveCount(0);
+});
