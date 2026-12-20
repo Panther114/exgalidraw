@@ -9,7 +9,7 @@ import {
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
-import { useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import type { ThemePreference } from "./use-workspace-theme";
 import { toast } from "sonner";
 import {
@@ -34,7 +34,7 @@ import {
   acceptAll, changeMode, EMPTY_PENDING, finalText, getChanges, hasPending, plain, rejectAll, withChanges, withoutChanges,
   type ChangeState,
 } from "./text-changes";
-import { useCanvasSave } from "./use-canvas-save";
+import { saveStatusAtom, useCanvasSave } from "./use-canvas-save";
 import { canvasContent } from "./workspace-files";
 
 export interface CanvasHandle {
@@ -144,6 +144,23 @@ function BoardTitle({ name, rename }: { name: string; rename: (name: string) => 
           commit={(value) => { rename(value); setEditing(false); }} cancel={() => setEditing(false)} />
       : <button type="button" className="board-title-button" title="Rename board" aria-label={`Board name: ${name}. Rename`}
           onClick={() => setEditing(true)}>{name}</button>}
+  </div>;
+}
+
+function SaveIndicator({ save, recover }: {
+  save: ReturnType<typeof useCanvasSave>;
+  recover: (copy: boolean, content?: ReturnType<typeof canvasContent>) => void;
+}) {
+  const status = useAtomValue(saveStatusAtom);
+  const failed = status === "Save failed" || status === "Newer version exists";
+  return <div className={failed ? "canvas-save" : "sr-only"} role="status">
+    {status}
+    {status === "Save failed" && <button onClick={() => void save.flush()}>Retry</button>}
+    {failed && <button onClick={() => {
+      const snapshot = save.pending();
+      recover(true, snapshot && canvasContent(...snapshot));
+    }}>Save a copy</button>}
+    {status === "Newer version exists" && <button onClick={() => recover(false)}>Reload newer version</button>}
   </div>;
 }
 
@@ -775,17 +792,7 @@ export function CanvasEditor({
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
     }} />
-    <div className={save.status === "Saved" || save.status === "Saving…" ? "sr-only" : "canvas-save"} role="status">
-      {save.status}
-      {save.status === "Save failed" && <>
-        <button onClick={() => void save.flush()}>Retry</button>
-        <button onClick={() => recover(true, save.pending() && canvasContent(...save.pending()!))}>Save a copy</button>
-      </>}
-      {save.status === "Newer version exists" && <>
-        <button onClick={() => recover(true, save.pending() && canvasContent(...save.pending()!))}>Save a copy</button>
-        <button onClick={() => recover(false)}>Reload newer version</button>
-      </>}
-    </div>
+    <SaveIndicator save={save} recover={recover} />
     {menu && menuSlot && createPortal(<>
       {menu.kind === "canvas" && menuItem("Insert code block", () => insertCode(menu.point), "Alt+C")}
       {menu.kind === "text" && menuElement && <>

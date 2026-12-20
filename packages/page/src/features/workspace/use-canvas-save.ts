@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { atom, useSetAtom } from "jotai";
 import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { writeCanvas, type Drawing } from "../editor/utils/indexdb";
@@ -8,9 +9,11 @@ type Snapshot = [readonly ExcalidrawElement[], Partial<AppState>, BinaryFiles];
 const IDLE_DELAY = 450;
 const MAX_DELAY = 2500;
 export type SaveStatus = "Saved" | "Saving…" | "Save failed" | "Newer version exists";
+// Each mounted board has its own Provider. Only the status indicator subscribes.
+export const saveStatusAtom = atom<SaveStatus>("Saved");
 
 export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => void) {
-  const [status, setStatus] = useState<SaveStatus>("Saved");
+  const setStatus = useSetAtom(saveStatusAtom);
   const revision = useRef(drawing.revision ?? 0);
   const lastSaved = useRef<Pick<Drawing, "elements" | "appState" | "files">>(drawing);
   const latest = useRef<Snapshot | undefined>(undefined);
@@ -65,7 +68,7 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => vo
     })();
     const success = await active.current;
     return success && (latest.current ? flush() : true);
-  }, [drawing.id, onSaved]);
+  }, [drawing.id, onSaved, setStatus]);
 
   /*
    * Saves wait for a short pause in editing (a drag or a burst of typing
@@ -102,6 +105,6 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: Drawing) => vo
   }, [flush]);
 
   const prime = useCallback((...snapshot: Snapshot) => { lastSaved.current = canvasContent(...snapshot); }, []);
-  return { queue, prime, flush, status, pending: () => latest.current,
+  return { queue, prime, flush, pending: () => latest.current,
     revision: () => revision.current, busy: () => !!(latest.current || active.current) };
 }

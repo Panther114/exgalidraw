@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { atom, createStore, useAtomValue } from "jotai";
 import {
   IconCheck, IconCopy, IconDots, IconFileImport, IconPencil, IconPlus, IconSearch, IconTrash, IconX,
 } from "@tabler/icons-react";
@@ -17,6 +18,18 @@ export function editedLabel(time: number, now = Date.now()) {
     value = Math.round(value / size);
   }
   return `Edited ${absolute.format(time)}`;
+}
+
+// Share one clock between labels without re-filtering boards or rendering thumbnails.
+const clockAtom = atom(Date.now());
+clockAtom.onMount = (setNow) => {
+  setNow(Date.now());
+  const timer = setInterval(() => setNow(Date.now()), 30_000);
+  return () => clearInterval(timer);
+};
+
+function EditedTime({ time }: { time: number }) {
+  return <small>{editedLabel(time, useAtomValue(clockAtom))}</small>;
 }
 
 /** Inline text field used for renaming boards and naming collections. */
@@ -80,7 +93,32 @@ function Menu({ anchor, close, children }: { anchor: HTMLElement; close: () => v
     style={{ top: position?.top ?? -9999, left: position?.left ?? -9999 }}>{children}</div>, host);
 }
 
+// Autosaves change only the sidebar's search index and edit times. Keep them
+// outside the editor render tree, including when the sidebar is docked.
+type Edit = Pick<DrawingMetadata, "updatedAt" | "searchText">;
+const editsAtom = atom(new Map<string, Edit>());
+export function createBoardEdits() {
+  const store = createStore();
+  return {
+    store,
+    saved({ id, updatedAt, searchText }: DrawingMetadata) {
+      store.set(editsAtom, (edits) => new Map(edits).set(id, { updatedAt, searchText }));
+    },
+    prune(boards: DrawingMetadata[]) {
+      const edits = store.get(editsAtom);
+      if (!edits.size) return;
+      const pending = new Map<string, Edit>();
+      for (const board of boards) {
+        const edit = edits.get(board.id);
+        if (edit && edit.updatedAt > board.updatedAt) pending.set(board.id, edit);
+      }
+      if (pending.size !== edits.size) store.set(editsAtom, pending);
+    },
+  };
+}
+
 export type BoardsPanelProps = {
+  edits: ReturnType<typeof createBoardEdits>;
   boards: DrawingMetadata[];
   collections: Collection[];
   activeId?: string;
@@ -102,7 +140,12 @@ export type BoardsPanelProps = {
 };
 
 export function BoardsPanel(props: BoardsPanelProps) {
-  const { boards, collections, activeId, search, collectionId } = props;
+  const { collections, activeId, search, collectionId } = props;
+  const edits = useAtomValue(editsAtom, { store: props.edits.store });
+  const boards = props.boards.map((board) => {
+    const edit = edits.get(board.id);
+    return edit && edit.updatedAt >= board.updatedAt ? { ...board, ...edit } : board;
+  });
   const [renaming, setRenaming] = useState<string>();
   const [menu, setMenu] = useState<{ board: DrawingMetadata; anchor: HTMLElement }>();
   const [collectionMenu, setCollectionMenu] = useState<{ collection: Collection; anchor: HTMLElement }>();
@@ -112,11 +155,6 @@ export function BoardsPanel(props: BoardsPanelProps) {
     const text = `${board.name} ${board.searchText ?? ""}`.toLocaleLowerCase();
     return (!collectionId || board.collectionIds.includes(collectionId)) && terms.every((term) => text.includes(term));
   });
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
 
   return <div className="boards-panel">
     <div className="boards-toolbar">
@@ -163,7 +201,7 @@ export function BoardsPanel(props: BoardsPanelProps) {
               <span className="boards-meta">
                 <InlineName label="Board name" value={board.name} cancel={() => setRenaming(undefined)}
                   commit={(name) => { props.rename(board.id, name); setRenaming(undefined); }} />
-                <small>{editedLabel(board.updatedAt, now)}</small>
+                <EditedTime time={board.updatedAt} />
               </span>
             </div>
           : <button type="button" className="boards-open" aria-current={board.id === activeId ? "page" : undefined}
@@ -172,7 +210,7 @@ export function BoardsPanel(props: BoardsPanelProps) {
               <Thumbnail board={board} />
               <span className="boards-meta">
                 <strong onDoubleClick={(event) => { event.stopPropagation(); setRenaming(board.id); }}>{board.name}</strong>
-                <small>{editedLabel(board.updatedAt, now)}</small>
+                <EditedTime time={board.updatedAt} />
               </span>
             </button>}
         <button type="button" className="boards-more" aria-label={`Options for ${board.name}`} aria-haspopup="menu"

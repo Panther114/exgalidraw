@@ -9,7 +9,7 @@ import { MainMenu, loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/ex
 import type { LibraryItems } from "@excalidraw/excalidraw/types";
 import { IconCopy, IconLayoutGrid, IconPencil, IconPlus, IconSettings, IconUpload } from "@tabler/icons-react";
 import { BOARDS_SIDEBAR, CanvasEditor, type CanvasHandle } from "./canvas-editor";
-import { BoardsPanel } from "./boards-panel";
+import { BoardsPanel, createBoardEdits } from "./boards-panel";
 import { CODE_FONT_STACK } from "./code-block";
 import { WorkspaceDialog } from "./dialog";
 import { useWorkspaceTheme } from "./use-workspace-theme";
@@ -118,11 +118,8 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   const busy = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const { theme, preference, change: changeTheme } = useWorkspaceTheme();
-  const onCanvasSaved = useCallback((drawing: Drawing) => {
-    setBoards((current) => current.map((board) => board.id === drawing.id
-      ? { ...board, updatedAt: drawing.updatedAt, searchText: drawing.searchText }
-      : board));
-  }, []);
+  const [edits] = useState(createBoardEdits);
+  useEffect(() => edits.prune(boards), [boards, edits]);
 
   const refresh = useCallback(async () => {
     const [drawings, groups] = await Promise.all([getDrawings(), getCollections()]);
@@ -371,7 +368,7 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
     <div className="workspace-content">
       {active ? <Provider key={`${active.id}:${instance}`}>
         <CanvasEditor drawing={active} title={activeName} theme={theme} themePreference={preference} changeTheme={changeTheme} codeFont={codeFont}
-          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={onCanvasSaved}
+          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={edits.saved}
           rename={(name) => renameBoard(active.id, name)} newBoard={addBoard}
           boardsOpen={boardsOpen.current} boardsDocked={docked}
           setBoardsDocked={(value) => {
@@ -384,7 +381,7 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
             }
             boardsOpen.current = open;
           }}
-          boardsPanel={<BoardsPanel boards={boards} collections={collections} activeId={active.id}
+          boardsPanel={<BoardsPanel boards={boards} edits={edits} collections={collections} activeId={active.id}
             search={search} setSearch={setSearch} collectionId={collectionId} selectCollection={selectCollection}
             refresh={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
             open={openBoard} create={addBoard} rename={renameBoard} duplicate={duplicateBoard} remove={removeBoard}
