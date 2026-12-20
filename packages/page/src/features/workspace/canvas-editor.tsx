@@ -654,6 +654,7 @@ export function CanvasEditor({
     }}>
     <div className="canvas-body">
       <Excalidraw initialData={initialData} onExcalidrawAPI={setApi} onChange={onChange}
+        imageOptions={{ maxWidthOrHeight: Infinity, maxFileSizeBytes: Infinity }}
         aiEnabled={false} langCode="en" theme={theme} onThemeChange={changeTheme}
         showDeprecatedFonts={false} isCollaborating={false} detectScroll
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}

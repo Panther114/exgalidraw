@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 
 const python = '@cache\ndef square(x):\n\t"""Keep the original indent."""\n\treturn x ** 2';
 
@@ -43,6 +44,38 @@ async function download(page: Page, button: string) {
   const path = await file.path();
   return readFile(path);
 }
+
+test("preserves pasted images above 1440 pixels and 4 MiB", async ({ page }) => {
+  await page.goto("./");
+  await page.getByRole("button", { name: "Selection", exact: true }).click();
+  await page.mouse.click(360, 260);
+  const original = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 2048;
+    canvas.height = 1024;
+    const ctx = canvas.getContext("2d")!;
+    const pixels = ctx.createImageData(canvas.width, canvas.height);
+    // Opaque noise keeps the PNG above the old file size limit.
+    for (let i = 0; i < pixels.data.length; i += 65536) {
+      crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+    }
+    for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255;
+    ctx.putImageData(pixels, 0, 0);
+    const png = await new Promise<Blob>((resolve) => canvas.toBlob(blob => resolve(blob!)));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([png], "large.png", { type: "image/png" }));
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+    document.dispatchEvent(paste);
+    return { size: png.size, hash: Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await png.arrayBuffer()))) };
+  });
+  expect(original.size).toBeGreaterThan(4 * 1024 * 1024);
+  await expect(page.getByRole("button", { name: "Browse boards" })).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible({ timeout: 15000 });
+  const board = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  const dataURL = board.files[board.elements[0].fileId].dataURL;
+  expect([...createHash("sha256").update(Buffer.from(dataURL.split(",")[1], "base64")).digest()]).toEqual(original.hash);
+});
 
 test("keeps the text conversion menu item highlighted and clickable", async ({ page }) => {
   const source = `df.sort_values(by=["age", "score"], ascending=[True, False], na_position="last")
