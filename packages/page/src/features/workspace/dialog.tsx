@@ -9,6 +9,10 @@ export function WorkspaceDialog({
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    // Opening moves the focus to the first control, which is the close button.
+    const field = element?.querySelector<HTMLElement>("[data-autofocus]");
+    field?.focus();
+    if (field instanceof HTMLInputElement) field.select();
     return () => element?.close();
   }, []);
   const content = <dialog

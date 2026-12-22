@@ -3,10 +3,14 @@ import { moveAnnotations, noteFonts, type Annotation } from "./code-annotations"
 import { sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type KeyboardEvent, type Ref,
+} from "react";
+import { CodeFind } from "./code-find";
 import {
   CODE_FONT_SIZE, CODE_LINE_HEIGHT, CODE_PADDING_X, CODE_PADDING_Y, CODE_GUTTER_GAP, CODE_RADIUS,
-  codeMetrics, codeScale, codeTokens, languages, surfaceFor, tokenColor, tokenFontStyle, type CodeBlock,
+  codeMetrics, codeScale, getCode, languages, splitLines, surfaceFor, tokenColor, tokenFontStyle, type CodeBlock, type Token,
 } from "./code-block";
 
 const SunIcon = <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden>
@@ -56,11 +60,30 @@ export function CodeProperties({ code, change }: { code: CodeBlock; change: (cod
   </div>;
 }
 
-const COMMENT_PREFIX: Partial<Record<CodeBlock["language"], string>> = {
-  python: "#", r: "#", bash: "#", yaml: "#",
+/** Line comment marker, or the start and end of a block comment. JSON and plain text have no comments. */
+const COMMENT: Partial<Record<CodeBlock["language"], string | [string, string]>> = {
+  python: "#", r: "#", bash: "#", yaml: "#", ruby: "#", perl: "#", elixir: "#", julia: "#", powershell: "#",
+  dockerfile: "#", makefile: "#", ini: "#", graphql: "#",
   javascript: "//", typescript: "//", java: "//", c: "//", cpp: "//", csharp: "//", go: "//", rust: "//",
-  sql: "--",
+  kotlin: "//", swift: "//", php: "//", scala: "//", dart: "//", scss: "//",
+  sql: "--", lua: "--", haskell: "--", matlab: "%", latex: "%",
+  css: ["/*", "*/"], html: ["<!--", "-->"], markdown: ["<!--", "-->"],
 };
+
+export function toggleComment(text: string, language: CodeBlock["language"]) {
+  const comment = COMMENT[language];
+  const lines = text.split("\n");
+  const filled = lines.filter((line) => line.trim());
+  if (!comment || !filled.length) return;
+  const [open, end] = Array.isArray(comment) ? comment : [comment, ""];
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const pattern = new RegExp(`^(\\s*)${escape(open)} ?(.*?)${end ? ` ?${escape(end)}` : ""}(\\s*)$`);
+  const commented = filled.every((line) => pattern.test(line));
+  const indent = Math.min(...filled.map((line) => /^\s*/.exec(line)![0].length));
+  return lines.map((line) => !line.trim() ? line : commented
+    ? line.replace(pattern, "$1$2$3")
+    : `${line.slice(0, indent)}${open} ${line.slice(indent)}${end && ` ${end}`}`).join("\n");
+}
 const INDENT = "    ";
 const OPENERS = /[:{[(]\s*$/;
 
@@ -124,17 +147,10 @@ function handleEditingKey(event: KeyboardEvent<HTMLTextAreaElement>, language: C
     }
   }
   if (event.key === "/" && (event.ctrlKey || event.metaKey)) {
-    const prefix = COMMENT_PREFIX[language];
-    if (!prefix) return false;
     event.preventDefault();
     const [from, to] = lineBounds(value, start, end);
-    const lines = value.slice(from, to).split("\n");
-    const pattern = new RegExp(`^(\\s*)${prefix.replace(/[/]/g, "\\/")} ?`);
-    const commented = lines.filter((line) => line.trim()).every((line) => pattern.test(line));
-    const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => /^\s*/.exec(line)![0].length));
-    const text = lines.map((line) => !line.trim() ? line : commented
-      ? line.replace(pattern, "$1")
-      : `${line.slice(0, indent)}${prefix} ${line.slice(indent)}`).join("\n");
+    const text = toggleComment(value.slice(from, to), language);
+    if (text === undefined) return true;
     replaceRange(input, from, to, text, [from, from + text.length]);
     return true;
   }
@@ -147,7 +163,7 @@ function anchor(api: ExcalidrawImperativeAPI, element: ExcalidrawElement): { x: 
   return { ...point, zoom: state.zoom.value };
 }
 
-export function CodeEditor({ api, element, initial, save, close, discard, font, canvasTheme }: {
+export function CodeEditor({ api, element, initial, save, close, discard, font, canvasTheme, draftRef }: {
   api: ExcalidrawImperativeAPI;
   element: ExcalidrawElement;
   initial: CodeBlock;
@@ -157,6 +173,8 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   discard: () => void;
   font: string;
   canvasTheme: "light" | "dark";
+  /** Writes the open draft to the scene. Returns whether there was anything to write. */
+  draftRef: Ref<() => boolean>;
 }) {
   const [source, setSource] = useState(initial.source);
   const [error, setError] = useState("");
@@ -171,6 +189,14 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   const input = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const finished = useRef(false);
+  const [finding, setFinding] = useState<{ query: string; replacing: boolean }>();
+  // Annotations as they were for each version of the text, so that the native undo brings them back.
+  const versions = useRef(new Map<string, Annotation[]>());
+  const changeNotes = (next: Annotation[]) => {
+    versions.current.clear();
+    setNotes(next);
+  };
+  const face = useCallback(() => editor.current?.querySelector(".code-preview > span"), []);
   const draft = useMemo(() => ({ ...initial, source, annotations: notes }), [initial, source, notes]);
 
   const layout = useMemo(() => codeMetrics(draft, font), [draft, font, ready]);
@@ -193,11 +219,24 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   }, []);
 
+  const stored = () => {
+    const current = api.getSceneElements().find((item) => item.id === element.id);
+    return current && getCode(current);
+  };
+  const differs = (code: CodeBlock | undefined) => !code || source !== code.source ||
+    JSON.stringify(notes) !== JSON.stringify(code.annotations ?? []);
+  useImperativeHandle(draftRef, () => () => {
+    const code = stored();
+    if (finished.current || !code || !differs(code)) return false;
+    try { save(draft); } catch { return false; /* Reported when editing ends. */ }
+    return true;
+  });
+
   const finish = () => {
     if (finished.current) return;
     try {
       if (!source.trim()) discard();
-      else if (source !== initial.source || JSON.stringify(notes) !== JSON.stringify(initial.annotations ?? [])) save(draft);
+      else if (differs(stored())) save(draft);
       finished.current = true;
       close();
     } catch (failure) {
@@ -207,7 +246,7 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
   };
   const finishOutside = useEffectEvent((event: PointerEvent) => {
     if (event.target instanceof Element && !editor.current?.contains(event.target) &&
-        !event.target.closest(".code-properties, .annotation-tools")) finish();
+        !event.target.closest(".code-properties, .annotation-tools, .code-find")) finish();
   });
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => finishOutside(event);
@@ -242,7 +281,7 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
 
   return <><div ref={editor} className="code-inline-editor" data-theme={draft.theme}
     onBlur={(event) => {
-      if (event.relatedTarget instanceof Element && !event.relatedTarget.closest(".code-properties, .annotation-tools")) finish();
+      if (event.relatedTarget instanceof Element && !event.relatedTarget.closest(".code-properties, .annotation-tools, .code-find")) finish();
     }}
     onPointerDown={(event) => event.stopPropagation()}
     onWheel={(event) => {
@@ -285,7 +324,10 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
       }}
       onChange={(event) => {
         const next = event.currentTarget.value;
-        setNotes(moveAnnotations(notes, source, next));
+        const undone = (event.nativeEvent as InputEvent).inputType?.startsWith("history") && versions.current.get(next);
+        if (versions.current.size >= 300) versions.current.delete(versions.current.keys().next().value!);
+        versions.current.set(source, notes);
+        setNotes(undone || moveAnnotations(notes, source, next));
         setRange(undefined);
         setSource(next);
         setError("");
@@ -298,11 +340,22 @@ export function CodeEditor({ api, element, initial, save, close, discard, font, 
           finish();
           return;
         }
+        const key = event.key.toLowerCase();
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (key === "f" || key === "h")) {
+          event.preventDefault();
+          const selected = source.slice(event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
+          setRange(undefined);
+          setFinding({ query: selected.includes("\n") ? "" : selected, replacing: key === "h" });
+          return;
+        }
         handleEditingKey(event, draft.language);
       }} />
     {error && <span className="code-error" role="alert">{error}</span>}
   </div>
-    {range && <AnnotationTools range={range} notes={notes} change={setNotes} dismiss={dismiss} anchor={bounds} dark={draft.theme === "dark"} />}
+    {finding && <CodeFind api={api} source={source} initialQuery={finding.query} replacing={finding.replacing}
+      setReplacing={(replacing) => setFinding({ ...finding, replacing })} field={input} face={face}
+      replace={(start, end, text) => replaceRange(input.current!, start, end, text)} close={() => setFinding(undefined)} />}
+    {range && <AnnotationTools range={range} notes={notes} change={changeNotes} dismiss={dismiss} anchor={bounds} dark={draft.theme === "dark"} />}
   </>;
 }
 
@@ -314,8 +367,19 @@ function textPadding(layout: Layout) {
     paddingLeft: layout.origin, paddingRight: CODE_PADDING_X };
 }
 
+// Typing changes one line at a time. The other lines keep their DOM.
+const CodeLine = memo(function CodeLine({ tokens, theme, last }: { tokens: Token[]; theme: CodeBlock["theme"]; last: boolean }) {
+  // The browser lays out only the lines near the window, which keeps typing in long code quick.
+  return <span style={{ display: "block", height: CODE_LINE_HEIGHT, contentVisibility: "auto" }}>
+    {tokens.map((token, index) => <span key={index}
+      style={{ color: tokenColor(token, theme), ...tokenFontStyle(token) }}>{token.text}</span>)}
+    {!last && "\n"}
+  </span>;
+}, (old, next) => old.theme === next.theme && old.last === next.last && old.tokens.length === next.tokens.length &&
+  old.tokens.every((token, index) => token.text === next.tokens[index].text && token.syntax === next.tokens[index].syntax));
+
 function CodeFace({ code, layout }: { code: CodeBlock; layout: Layout }) {
-  const tokens = useMemo(() => codeTokens(code), [code.source, code.language]);
+  const lines = useMemo(() => splitLines(code), [code.source, code.language]);
   const surface = surfaceFor(code.theme);
   const padding = textPadding(layout);
   return <>
@@ -336,8 +400,7 @@ function CodeFace({ code, layout }: { code: CodeBlock; layout: Layout }) {
     </svg>}
     <pre className="code-preview" aria-hidden style={padding}>
       <span style={{ display: "block", transform: "translate(var(--code-x, 0px), var(--code-y, 0px))" }}>
-        {tokens.map((token, index) => <span key={index}
-          style={{ color: tokenColor(token, code.theme), ...tokenFontStyle(token) }}>{token.text}</span>)}
+        {lines.map((tokens, index) => <CodeLine key={index} tokens={tokens} theme={code.theme} last={index === lines.length - 1} />)}
       </span>
     </pre>
   </>;

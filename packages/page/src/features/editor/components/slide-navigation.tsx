@@ -1,13 +1,12 @@
 import { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { Button } from "@/components/ui/button";
 import { useSlide } from "../hooks/use-slide";
-import { useCallback } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 import {
   isFirstSlideAtom,
   isLastSlideAtom,
   showSlideQuickNavAtom,
 } from "../store/presentation";
-import { useEvent } from "react-use";
 import { useAtom, useAtomValue } from "jotai";
 import {
   IconArrowLeft,
@@ -18,13 +17,29 @@ import { Hint } from "@/components/ui/hint";
 import { useTranslation } from "react-i18next";
 interface SlideNavigationProps {
   excalidrawAPI: ExcalidrawImperativeAPI | null;
+  /** Additional presentation controls. */
+  children?: ReactNode;
 }
-const SlideNavigation = ({ excalidrawAPI }: SlideNavigationProps) => {
+
+/** Keys of keyboards and handheld presenters. */
+export const slideKeyTarget = (key: string, index: number, count: number) => {
+  const last = count - 1;
+  switch (key) {
+    case "ArrowRight": case "ArrowDown": case "PageDown": case " ": return Math.min(last, index + 1);
+    case "ArrowLeft": case "ArrowUp": case "PageUp": return Math.max(0, index - 1);
+    case "Home": return 0;
+    case "End": return last;
+  }
+};
+
+const SlideNavigation = ({ excalidrawAPI, children }: SlideNavigationProps) => {
   const isFirstSlide = useAtomValue(isFirstSlideAtom);
   const isLastSlide = useAtomValue(isLastSlideAtom);
   const {
     presentationMode,
     slides,
+    currentSlide,
+    scrollToSlide,
     slideNext,
     slidePrev,
     handleTogglePresentation,
@@ -33,28 +48,31 @@ const SlideNavigation = ({ excalidrawAPI }: SlideNavigationProps) => {
     showSlideQuickNavAtom
   );
 
-  const slideControlCallback = useCallback(
-    (event: KeyboardEvent) => {
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
       if (!presentationMode) {
         return;
       }
+      const target = event.target instanceof Element ? event.target : null;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+          target?.closest("input, textarea, select, dialog")) return;
       if (event.key === "Escape") {
         handleTogglePresentation();
         return;
       }
-      if (event.key === "ArrowRight") {
-        slideNext();
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        slidePrev();
-        return;
-      }
-    },
-    [presentationMode, handleTogglePresentation, slideNext, slidePrev]
-  );
-
-  useEvent("keydown", slideControlCallback);
+      // Space activates a focused button.
+      if (event.key === " " && target?.closest("button")) return;
+      const index = slideKeyTarget(event.key, currentSlide, slides.length);
+      if (index === undefined) return;
+      // Excalidraw would scroll the canvas or start panning.
+      event.preventDefault();
+      event.stopPropagation();
+      scrollToSlide({ index });
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, []);
   const [t] = useTranslation();
 
   return (
@@ -66,11 +84,15 @@ const SlideNavigation = ({ excalidrawAPI }: SlideNavigationProps) => {
               <IconArrowLeft className="size-4" />
             </Button>
           </Hint>
+          <span className="px-2 text-sm tabular-nums" aria-label={`Slide ${currentSlide + 1} of ${slides.length}`}>
+            {currentSlide + 1} / {slides.length}
+          </span>
           <Hint label="Slide Next" sideOffset={8} align="start">
             <Button disabled={isLastSlide} variant="ghost" onClick={slideNext}>
               <IconArrowRight className="size-4" />
             </Button>
           </Hint>
+          {children}
         </div>
       )}
       {!presentationMode && !showSlideQuickNavbar && (

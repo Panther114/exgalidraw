@@ -31,6 +31,47 @@ export function validAnnotation(value: Annotation, length: number) {
     [1, 2, 3].includes(value.stroke) && Number.isFinite(value.opacity) && value.opacity >= 0 && value.opacity <= 100;
 }
 
+/**
+ * Indenting or commenting several lines changes each of them a little. Follow
+ * every line on its own, so that a mark does not grow over the whole selection.
+ */
+function moveByLine(notes: Annotation[], before: string, after: string) {
+  const old = before.split("\n");
+  const next = after.split("\n");
+  if (old.length !== next.length) return;
+  const lines: { start: number; length: number; target: number; targetLength: number; prefix: number; suffix: number }[] = [];
+  let start = 0, target = 0;
+  for (let index = 0; index < old.length; index++) {
+    const a = old[index], b = next[index];
+    const shared = Math.min(a.length, b.length);
+    let prefix = 0;
+    while (prefix < shared && a[prefix] === b[prefix]) prefix++;
+    let suffix = 0;
+    while (suffix < shared - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+    // A line that kept nothing was rewritten, not shifted.
+    if (a.trim() && !prefix && !suffix) return;
+    lines.push({ start, length: a.length, target, targetLength: b.length, prefix, suffix });
+    start += a.length + 1;
+    target += b.length + 1;
+  }
+  const locate = (offset: number, isEnd: boolean) => {
+    const line = lines.findLast((item) => item.start <= offset)!;
+    const column = offset - line.start;
+    const kept = () => line.target + column;
+    const shifted = () => line.target + line.targetLength - (line.length - column);
+    const beforeEdit = column <= line.prefix;
+    const afterEdit = column >= line.length - line.suffix;
+    if (isEnd ? beforeEdit : beforeEdit && !afterEdit) return kept();
+    if (afterEdit) return shifted();
+    return line.target + (isEnd ? line.targetLength - line.suffix : line.prefix);
+  };
+  return notes.flatMap((note) => {
+    const start = locate(note.start, false);
+    const end = locate(note.end, true);
+    return end > start ? [{ ...note, start, end }] : [];
+  });
+}
+
 // Track ranges through a textarea edit, including insertion before an annotated line.
 export function moveAnnotations(notes: Annotation[], before: string, after: string) {
   let from = 0;
@@ -38,6 +79,10 @@ export function moveAnnotations(notes: Annotation[], before: string, after: stri
   let end = before.length;
   const delta = after.length - before.length;
   while (end > from && end + delta > from && before[end - 1] === after[end + delta - 1]) end--;
+  if (before.slice(from, end).includes("\n")) {
+    const moved = moveByLine(notes, before, after);
+    if (moved) return moved;
+  }
   return notes.flatMap(note => {
     if (note.end <= from) return [note];
     if (note.start >= end) return [{ ...note, start: note.start + delta, end: note.end + delta }];

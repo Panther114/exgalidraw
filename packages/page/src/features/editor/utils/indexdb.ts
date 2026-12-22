@@ -1,11 +1,15 @@
 // get/save filed to indexdb
 import { BinaryFileData } from "@excalidraw/excalidraw/types";
-import { openDB } from "idb";
+import { openDB, type IDBPDatabase } from "idb";
 
 const DB_NAME = "excali";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_NAME = "files";
 const DRAWINGS_STORE = "drawings";
+// v5: the images of each drawing, stored apart from its scene. Listing boards and
+// saving an edit then never read or rewrite image data.
+const DRAWING_FILES_STORE = "drawing-files";
+const SETTINGS_STORE = "settings";
 const COLLECTIONS_STORE = "collections";
 // Only invalidate other windows after a transaction commits. Scene data stays in IndexedDB.
 export const workspaceChanges = typeof window !== "undefined" && window.BroadcastChannel
@@ -13,8 +17,36 @@ export const workspaceChanges = typeof window !== "undefined" && window.Broadcas
 const ROOMS_STORE = "rooms";
 const COLLAB_SESSION_STORE = "collab-session";
 
-async function initDB() {
+/** Another open window still uses an older database version. */
+export const DB_BLOCKED = "exgalidraw-db-blocked";
+/** A newer release in another window needs to upgrade the database. */
+export const DB_OUTDATED = "exgalidraw-db-outdated";
+const announce = (name: string) => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(name));
+};
+
+let connection: Promise<IDBPDatabase> | undefined;
+
+/** One shared connection per window, closed when another window upgrades the database. */
+function initDB() {
+  if (!connection) {
+    const opening = connect();
+    connection = opening;
+    opening.catch(() => { if (connection === opening) connection = undefined; });
+  }
+  return connection;
+}
+
+function connect(): Promise<IDBPDatabase> {
   return openDB(DB_NAME, DB_VERSION, {
+    blocked: () => announce(DB_BLOCKED),
+    blocking: (_current, next, event) => {
+      connection = undefined;
+      (event.target as IDBDatabase).close();
+      // `null` means that the database is being deleted, not upgraded.
+      if (next !== null) announce(DB_OUTDATED);
+    },
+    terminated: () => { connection = undefined; },
     async upgrade(db, oldVersion, _newVersion, tx) {
       // v1: files store
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -64,8 +96,30 @@ async function initDB() {
           cursor = await cursor.continue();
         }
       }
+
+      // v5: move the images out of the scene records. Everything happens in the
+      // versionchange transaction, so an interrupted upgrade leaves v4 untouched.
+      if (oldVersion < 5) {
+        if (!db.objectStoreNames.contains(SETTINGS_STORE)) db.createObjectStore(SETTINGS_STORE);
+        if (!db.objectStoreNames.contains(DRAWING_FILES_STORE)) {
+          const filesStore = db.createObjectStore(DRAWING_FILES_STORE, { keyPath: "id" });
+          let cursor = await tx.objectStore(DRAWINGS_STORE).openCursor();
+          while (cursor !== null) {
+            const { files, ...scene } = cursor.value as Drawing;
+            await filesStore.put({ id: scene.id, files: files ?? "{}" });
+            await cursor.update(scene);
+            cursor = await cursor.continue();
+          }
+        }
+      }
     },
   });
+}
+
+type SceneRecord = Omit<Drawing, "files">;
+
+function split({ files, ...scene }: Drawing): [SceneRecord, { id: string; files: string }] {
+  return [scene, { id: scene.id, files: files ?? "{}" }];
 }
 
 type FileItem = {
@@ -79,6 +133,12 @@ export async function batchSaveFile(files: Array<FileItem>) {
   for (const file of files) {
     await tx.store.put(file);
   }
+  await tx.done;
+}
+
+export async function deleteFiles(ids: string[]): Promise<void> {
+  const tx = (await initDB()).transaction(STORE_NAME, "readwrite");
+  await Promise.all(ids.map((id) => tx.store.delete(id)));
   await tx.done;
 }
 
@@ -102,18 +162,27 @@ export interface Drawing {
   updatedAt: number;
   revision?: number;
   searchText?: string;
+  pinned?: boolean;
 }
 
 type CanvasContent = Pick<Drawing, "elements" | "appState" | "files" | "searchText">;
 
+/**
+ * Saves a scene if nobody else changed it since `expectedRevision`.
+ * `files` is omitted when the images did not change. A `viewOnly` save (scroll
+ * position, zoom, tool defaults) is not an edit: it keeps the revision and the
+ * edit time, so other windows showing the board are left alone.
+ */
 export async function writeCanvas(
   id: string,
   expectedRevision: number,
-  content: CanvasContent,
-): Promise<Drawing | null> {
+  { files, ...content }: Omit<CanvasContent, "files"> & { files?: string },
+  viewOnly = false,
+): Promise<DrawingMetadata & { revision: number } | null> {
   const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
-  const current: Drawing | undefined = await tx.store.get(id);
+  const tx = db.transaction([DRAWINGS_STORE, DRAWING_FILES_STORE], "readwrite");
+  const drawings = tx.objectStore(DRAWINGS_STORE);
+  const current: SceneRecord | undefined = await drawings.get(id);
   if (!current || (current.revision ?? 0) !== expectedRevision) {
     await tx.done;
     return null;
@@ -121,37 +190,151 @@ export async function writeCanvas(
   const saved = {
     ...current,
     ...content,
-    revision: expectedRevision + 1,
-    updatedAt: Date.now(),
+    revision: viewOnly ? expectedRevision : expectedRevision + 1,
+    updatedAt: viewOnly ? current.updatedAt : Date.now(),
   };
-  await tx.store.put(saved);
-  await tx.done;
-  workspaceChanges?.postMessage(id);
+  await Promise.all([
+    drawings.put(saved),
+    files === undefined ? undefined : tx.objectStore(DRAWING_FILES_STORE).put({ id, files }),
+    tx.done,
+  ]);
+  if (!viewOnly) workspaceChanges?.postMessage(id);
   return saved;
 }
 
+const UNSAVED_PREFIX = "exgalidraw-unsaved:";
+
+type PendingWrite = Omit<CanvasContent, "files"> & { files?: string };
+
+/**
+ * Keeps an edit that is still being written when the page closes. A browser may drop a
+ * database write that starts during unload, but localStorage is written at once.
+ * `key` belongs to one open canvas, so windows never replace or remove each other's copies.
+ */
+export function stashCanvas(key: string, id: string, revision: number, content: PendingWrite): void {
+  try { localStorage.setItem(UNSAVED_PREFIX + key, JSON.stringify({ id, revision, content })); }
+  catch { /* No space for the copy. The normal save may still finish. */ }
+}
+
+export function dropStash(key: string): void {
+  localStorage.removeItem(UNSAVED_PREFIX + key);
+}
+
+/**
+ * Applies edits kept by stashCanvas. An edit of a board that changed in the meantime becomes
+ * a separate board. Returns how many there are. A copy that cannot be stored is kept for the next start.
+ */
+export async function recoverStashes(): Promise<number> {
+  let copies = 0;
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!);
+  for (const key of keys.filter((name) => name.startsWith(UNSAVED_PREFIX))) {
+    try {
+      const { id, revision, content } = JSON.parse(localStorage.getItem(key)!);
+      if (!(await writeCanvas(id, revision, content))) {
+        const stored = await getCanvas(id);
+        const files = content.files ?? stored?.files;
+        if (stored && (stored.elements !== content.elements || stored.files !== files)) {
+          // The fixed id keeps two windows that start together from adding the copy twice.
+          await saveDrawing({ ...stored, ...content, files, id: key.slice(UNSAVED_PREFIX.length),
+            name: `${stored.name} (recovered)`, revision: 0, updatedAt: Date.now() });
+          copies++;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) {
+        console.error("An unsaved edit could not be recovered yet.", error);
+        continue;
+      }
+    }
+    localStorage.removeItem(key);
+  }
+  return copies;
+}
+
 export async function getCanvas(id: string): Promise<Drawing | undefined> {
-  return (await initDB()).get(DRAWINGS_STORE, id);
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, DRAWING_FILES_STORE]);
+  const [scene, images] = await Promise.all([
+    tx.objectStore(DRAWINGS_STORE).get(id), tx.objectStore(DRAWING_FILES_STORE).get(id), tx.done,
+  ]);
+  return scene && { ...scene, files: images?.files ?? "{}" };
+}
+
+export async function getRevision(id: string): Promise<number | undefined> {
+  const scene: SceneRecord | undefined = await (await initDB()).get(DRAWINGS_STORE, id);
+  return scene && (scene.revision ?? 0);
 }
 
 export async function readWorkspace(): Promise<{ drawings: Drawing[]; collections: Collection[] }> {
-  const tx = (await initDB()).transaction([DRAWINGS_STORE, COLLECTIONS_STORE]);
-  const [drawings, collections] = await Promise.all([
-    tx.objectStore(DRAWINGS_STORE).getAll(),
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, DRAWING_FILES_STORE, COLLECTIONS_STORE]);
+  const [scenes, images, collections] = await Promise.all([
+    tx.objectStore(DRAWINGS_STORE).getAll() as Promise<SceneRecord[]>,
+    tx.objectStore(DRAWING_FILES_STORE).getAll() as Promise<{ id: string; files: string }[]>,
     tx.objectStore(COLLECTIONS_STORE).getAll(),
   ]);
   await tx.done;
-  return { drawings, collections };
+  const files = new Map(images.map((image) => [image.id, image.files]));
+  return { drawings: scenes.map((scene) => ({ ...scene, files: files.get(scene.id) ?? "{}" })), collections };
 }
 
 export async function importWorkspace(drawings: Drawing[], collections: Collection[]) {
-  const tx = (await initDB()).transaction([DRAWINGS_STORE, COLLECTIONS_STORE], "readwrite");
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, DRAWING_FILES_STORE, COLLECTIONS_STORE], "readwrite");
   await Promise.all([
-    ...drawings.map((drawing) => tx.objectStore(DRAWINGS_STORE).add(drawing)),
+    ...drawings.flatMap((drawing) => {
+      const [scene, images] = split(drawing);
+      return [tx.objectStore(DRAWINGS_STORE).add(scene), tx.objectStore(DRAWING_FILES_STORE).add(images)];
+    }),
     ...collections.map((collection) => tx.objectStore(COLLECTIONS_STORE).add(collection)),
+    tx.done,
   ]);
-  await tx.done;
   workspaceChanges?.postMessage(null);
+}
+
+/** Replaces every drawing and collection in one transaction: it succeeds as a whole or changes nothing. */
+export async function replaceWorkspace(drawings: Drawing[], collections: Collection[]): Promise<void> {
+  // STORE_NAME also holds the images of the local editor's own canvas. The file cleanup removes unused ones.
+  const stores = [DRAWINGS_STORE, DRAWING_FILES_STORE, COLLECTIONS_STORE];
+  const tx = (await initDB()).transaction(stores, "readwrite");
+  await Promise.all([
+    ...stores.map((name) => tx.objectStore(name).clear()),
+    ...drawings.flatMap((drawing) => {
+      const [scene, images] = split(drawing);
+      return [tx.objectStore(DRAWINGS_STORE).put(scene), tx.objectStore(DRAWING_FILES_STORE).put(images)];
+    }),
+    ...collections.map((collection) => tx.objectStore(COLLECTIONS_STORE).put(collection)),
+    tx.done,
+  ]);
+  workspaceChanges?.postMessage(null);
+}
+
+/** Size of each board's scene, images and preview, in stored characters. */
+export async function getBoardSizes(): Promise<Map<string, number>> {
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, DRAWING_FILES_STORE]);
+  const sizes = new Map<string, number>();
+  for (let cursor = await tx.objectStore(DRAWINGS_STORE).openCursor(); cursor; cursor = await cursor.continue()) {
+    const { id, elements, appState, thumbnail, searchText } = cursor.value as SceneRecord;
+    sizes.set(id, [elements, appState, thumbnail, searchText].reduce((sum, text) => sum + (text?.length ?? 0), 0));
+  }
+  for (let cursor = await tx.objectStore(DRAWING_FILES_STORE).openCursor(); cursor; cursor = await cursor.continue()) {
+    const { id, files } = cursor.value as { id: string; files: string };
+    if (sizes.has(id)) sizes.set(id, sizes.get(id)! + files.length);
+  }
+  await tx.done;
+  return sizes;
+}
+
+export async function getSetting<T>(key: string): Promise<T | undefined> {
+  return (await initDB()).get(SETTINGS_STORE, key);
+}
+
+/** Changes a setting in one transaction, so that windows do not overwrite each other's changes. */
+export async function updateSetting<T>(key: string, change: (value: T | undefined) => T | undefined): Promise<void> {
+  const tx = (await initDB()).transaction(SETTINGS_STORE, "readwrite");
+  await tx.store.put(change(await tx.store.get(key)), key);
+  await tx.done;
+}
+
+export async function setSetting(key: string, value: unknown): Promise<void> {
+  await (await initDB()).put(SETTINGS_STORE, value, key);
 }
 
 export interface DrawingMetadata {
@@ -162,6 +345,7 @@ export interface DrawingMetadata {
   createdAt: number;
   updatedAt: number;
   searchText?: string;
+  pinned?: boolean;
 }
 
 export interface Collection {
@@ -172,9 +356,11 @@ export interface Collection {
 
 export async function saveDrawing(drawing: Drawing): Promise<void> {
   const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
-  await tx.store.put(drawing);
-  await tx.done;
+  const tx = db.transaction([DRAWINGS_STORE, DRAWING_FILES_STORE], "readwrite");
+  const [scene, images] = split(drawing);
+  await Promise.all([
+    tx.objectStore(DRAWINGS_STORE).put(scene), tx.objectStore(DRAWING_FILES_STORE).put(images), tx.done,
+  ]);
   workspaceChanges?.postMessage(drawing.id);
 }
 
@@ -202,6 +388,7 @@ export async function getDrawings(collectionId?: string): Promise<DrawingMetadat
       createdAt: drawing.createdAt,
       updatedAt: drawing.updatedAt,
       searchText: drawing.searchText,
+      pinned: drawing.pinned,
     });
     cursor = await cursor.continue();
   }
@@ -211,17 +398,33 @@ export async function getDrawings(collectionId?: string): Promise<DrawingMetadat
   return metadata.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function updateDrawing(id: string, updates: Partial<Drawing>): Promise<void> {
+/** Returns false when the drawing no longer exists. */
+export async function updateDrawing(id: string, { files, ...updates }: Partial<Drawing>): Promise<boolean> {
   const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
-  const existing = await tx.store.get(id);
-  
+  const tx = db.transaction([DRAWINGS_STORE, DRAWING_FILES_STORE], "readwrite");
+  const existing = await tx.objectStore(DRAWINGS_STORE).get(id);
   if (existing) {
-    await tx.store.put({ ...existing, ...updates, updatedAt: Date.now() });
+    await Promise.all([
+      tx.objectStore(DRAWINGS_STORE).put({ ...existing, ...updates, updatedAt: Date.now() }),
+      files === undefined ? undefined : tx.objectStore(DRAWING_FILES_STORE).put({ id, files }),
+    ]);
   }
-  
   await tx.done;
-  workspaceChanges?.postMessage(id);
+  if (existing) workspaceChanges?.postMessage(id);
+  return !!existing;
+}
+
+/** Changes how boards are organized. Their edit times and revisions stay as they are. */
+export async function organizeBoards(
+  ids: string[], change: (board: Pick<Drawing, "collectionIds" | "pinned">) => Partial<Pick<Drawing, "collectionIds" | "pinned">>,
+): Promise<void> {
+  const tx = (await initDB()).transaction(DRAWINGS_STORE, "readwrite");
+  await Promise.all(ids.map(async (id) => {
+    const existing: SceneRecord | undefined = await tx.store.get(id);
+    if (existing) await tx.store.put({ ...existing, ...change(existing) });
+  }));
+  await tx.done;
+  workspaceChanges?.postMessage(null);
 }
 
 /** Stores a board preview without changing its edit time or revision. */
@@ -244,11 +447,15 @@ export async function renameDrawing(id: string, name: string): Promise<void> {
 }
 
 export async function deleteDrawing(id: string): Promise<void> {
-  const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readwrite");
-  await tx.store.delete(id);
-  await tx.done;
-  workspaceChanges?.postMessage(id);
+  await deleteDrawings([id]);
+}
+
+export async function deleteDrawings(ids: string[]): Promise<void> {
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, DRAWING_FILES_STORE], "readwrite");
+  await Promise.all([...ids.flatMap((id) => [
+    tx.objectStore(DRAWINGS_STORE).delete(id), tx.objectStore(DRAWING_FILES_STORE).delete(id),
+  ]), tx.done]);
+  workspaceChanges?.postMessage(null);
 }
 
 export async function createCollection(collection: Collection): Promise<void> {
@@ -280,6 +487,20 @@ export async function deleteCollection(id: string): Promise<void> {
   workspaceChanges?.postMessage(null);
 }
 
+/** Removes a collection and its memberships together, keeping the boards. */
+export async function dissolveCollection(id: string): Promise<void> {
+  const tx = (await initDB()).transaction([DRAWINGS_STORE, COLLECTIONS_STORE], "readwrite");
+  let cursor = await tx.objectStore(DRAWINGS_STORE).index("collectionIds").openCursor(id);
+  while (cursor) {
+    const board = cursor.value as SceneRecord;
+    await cursor.update({ ...board, collectionIds: board.collectionIds.filter((value) => value !== id) });
+    cursor = await cursor.continue();
+  }
+  await tx.objectStore(COLLECTIONS_STORE).delete(id);
+  await tx.done;
+  workspaceChanges?.postMessage(null);
+}
+
 export async function getCollections(): Promise<Collection[]> {
   const db = await initDB();
   const tx = db.transaction(COLLECTIONS_STORE, "readonly");
@@ -289,47 +510,22 @@ export async function getCollections(): Promise<Collection[]> {
 }
 
 export async function getDrawingFullData(drawingId: string): Promise<Pick<Drawing, 'id' | 'elements' | 'appState' | 'files'>> {
-  const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readonly");
-  const drawing = await tx.store.get(drawingId);
-  await tx.done;
-  
+  const drawing = await getCanvas(drawingId);
   if (!drawing) {
     throw new Error("Drawing not found");
   }
-  
-  return {
-    id: drawing.id,
-    elements: drawing.elements,
-    appState: drawing.appState,
-    files: drawing.files,
-  };
+  const { id, elements, appState, files } = drawing;
+  return { id, elements, appState, files };
 }
 
 export async function getDrawingsFilesOnly(): Promise<Array<{ id: string; files: string }>> {
-  const db = await initDB();
-  const tx = db.transaction(DRAWINGS_STORE, "readonly");
-  
-  const filesData: Array<{ id: string; files: string }> = [];
-  let cursor = await tx.store.openCursor();
-  
-  while (cursor) {
-    const drawing = cursor.value as Drawing;
-    filesData.push({
-      id: drawing.id,
-      files: drawing.files,
-    });
-    cursor = await cursor.continue();
-  }
-  
-  await tx.done;
-  
-  return filesData;
+  return (await initDB()).getAll(DRAWING_FILES_STORE);
 }
 
 export async function clearGalleryData(): Promise<void> {
   const db = await initDB();
-  const tx = db.transaction([STORE_NAME, DRAWINGS_STORE, COLLECTIONS_STORE], "readwrite");
+  const tx = db.transaction([STORE_NAME, DRAWINGS_STORE, DRAWING_FILES_STORE, COLLECTIONS_STORE], "readwrite");
+  await tx.objectStore(DRAWING_FILES_STORE).clear();
   await tx.objectStore(STORE_NAME).clear();
   await tx.objectStore(DRAWINGS_STORE).clear();
   await tx.objectStore(COLLECTIONS_STORE).clear();

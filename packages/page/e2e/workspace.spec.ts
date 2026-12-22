@@ -36,11 +36,16 @@ async function closeBoards(page: Page) {
 
 async function download(page: Page, button: string) {
   await workspaceMenu(page);
-  await page.getByRole("menuitem", { name: "Export", exact: true }).press("ArrowRight");
+  const backup = button === "Workspace backup";
+  await page.getByRole("menuitem", { name: backup ? /^Storage and backups/ : /^Export/ }).click();
+  const dialog = page.locator("dialog.workspace-dialog");
+  if (!backup) await dialog.getByRole("radio", { name: button }).check();
   const [file] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("menuitem", { name: button, exact: true }).click(),
+    dialog.getByRole("button", { name: backup ? "Download backup" : "Download", exact: true }).click(),
   ]);
+  if (backup) await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(dialog).toHaveCount(0);
   const path = await file.path();
   return readFile(path);
 }
@@ -154,10 +159,10 @@ test("converts, edits, exports and restores Python code", async ({ page, context
   expect(svg.toString()).toContain("data:image/svg+xml");
   const pdf = await download(page, "Presentation PDF");
   expect(pdf.toString("ascii", 0, 5)).toBe("%PDF-");
-  const png = await download(page, "High-resolution PNG");
+  const png = await download(page, "PNG image");
   expect(png.readUInt32BE(0)).toBe(0x89504e47);
-  const plain = JSON.parse((await download(page, "Excalidraw drawing")).toString());
-  expect(plain.elements[0]).toMatchObject({ type: "text", originalText: python });
+  const drawing = JSON.parse((await download(page, "Excalidraw drawing")).toString());
+  expect(drawing.elements[0]).toMatchObject({ type: "image", customData: { exgalidrawCode: { source: python } } });
 
   await workspaceCommand(page, "New board");
   await expect(page.getByRole("button", { name: "Board name: Untitled canvas 2. Rename" })).toBeVisible();
@@ -206,8 +211,11 @@ test("persists fractional stroke width and restores a workspace backup", async (
       name: "exgalidraw-workspace.zip", mimeType: "application/zip", buffer: backup,
     });
     await expect(restored.getByRole("list", { name: "Boards" }).getByRole("listitem")).toHaveCount(2);
-    await restored.locator('.boards-item[data-active="false"] .boards-open').click();
+    await restored.locator('.boards-item[data-active="false"] .boards-open').evaluate((item) => { item.id = "restored"; });
+    await restored.locator("#restored").click();
     await closeBoards(restored);
+    await restored.locator(".canvas-host").waitFor();
+    await expect.poll(() => restored.evaluate(() => JSON.parse(localStorage.getItem("exgalidraw-tabs-v1")!).tabs.length)).toBe(2);
     const imported = JSON.parse((await download(restored, "Excalidraw drawing")).toString());
     expect(imported.elements[0]).toMatchObject({ type: "rectangle", strokeWidth: 3.75 });
   } finally {

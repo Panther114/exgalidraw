@@ -27,7 +27,8 @@ test("repeated autosaves notify the indicator without rendering the canvas owner
   }
   expect(renders).toBe(initial);
   expect(statuses).toEqual(["Saving…", "Saved", "Saving…", "Saved"]);
-  expect(result.current.revision()).toBe(2);
+  // Scrolling is stored, but it is not an edit that other windows have to load.
+  expect(result.current.revision()).toBe(0);
   expect(JSON.parse((await getCanvas(drawing.id))!.appState).scrollY).toBe(20);
   unsubscribe();
   unmount();

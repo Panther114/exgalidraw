@@ -3,28 +3,39 @@ import "@excalidraw/excalidraw/index.css";
 import "./workspace.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Provider } from "jotai";
-import { toast } from "sonner";
+import { toast, Toaster } from "sonner";
 import { clearFontSlot, getFontConfig, updateFontSlot, type FontConfig } from "excali-shared";
 import { MainMenu, loadLibraryFromBlob, mergeLibraryItems } from "@excalidraw/excalidraw";
 import type { LibraryItems } from "@excalidraw/excalidraw/types";
-import { IconCopy, IconLayoutGrid, IconPencil, IconPlus, IconSettings, IconUpload } from "@tabler/icons-react";
+import {
+  IconCopy, IconDatabase, IconLayoutGrid, IconPencil, IconPlus, IconTypography, IconUpload,
+} from "@tabler/icons-react";
+import { runBackup } from "./auto-backup";
 import { BOARDS_SIDEBAR, CanvasEditor, type CanvasHandle } from "./canvas-editor";
-import { BoardsPanel, createBoardEdits } from "./boards-panel";
+import { BOARD_SORTS, BoardsPanel, createBoardEdits, InlineName, type BoardSort } from "./boards-panel";
 import { CODE_FONT_STACK } from "./code-block";
 import { WorkspaceDialog } from "./dialog";
+import { BoardErrorBoundary } from "./error-boundary";
+import { ExportDialog } from "./export-dialog";
+import { StorageDialog, storageStatus } from "./storage-dialog";
 import { useWorkspaceTheme } from "./use-workspace-theme";
 import {
-  type Collection, type Drawing, type DrawingMetadata, createCollection, deleteCollection, deleteDrawing,
-  getCanvas, getCollections, getDrawings, renameDrawing, saveDrawing, setThumbnail, updateCollection, updateDrawing,
-  workspaceChanges,
+  type Collection, type Drawing, type DrawingMetadata, createCollection, DB_BLOCKED, DB_OUTDATED,
+  deleteDrawings, dissolveCollection, getCanvas, getCollections, getDrawings, organizeBoards, recoverStashes, renameDrawing, saveDrawing,
+  setThumbnail, updateCollection, workspaceChanges,
 } from "../editor/utils/indexdb";
 import {
-  canvasThumbnail, exportBackup, exportCanvas, importBackup, importCanvasFile, newCanvas,
+  canvasThumbnail, importBackup, importCanvasFile, inheritedState, newCanvas, sceneSnapshot, type SceneSnapshot,
 } from "./workspace-files";
 import { getLocalStorage, KeyForLibraryItems, setLocalStorage } from "../editor/utils/local";
 
 const TABS_KEY = "exgalidraw-tabs-v1";
 const DOCKED_KEY = "exgalidraw-boards-docked";
+const SORT_KEY = "exgalidraw-boards-sort";
+const UNSAVED = "The open board could not be saved, so the action was cancelled. Resolve the save problem and try again.";
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** A shortcut in the notation of the operating system. */
+const keys = (shortcut: string) => isMac ? shortcut.replace("Ctrl+", "⌘").replace("Shift+", "⇧") : shortcut;
 const EMPTY_FONTS: FontConfig = { handwriting: null, normal: null, code: null };
 const FONT_SLOTS = { handwriting: "Handwriting", normal: "Regular", code: "Code" } as const;
 
@@ -47,6 +58,14 @@ function uniqueName(base: string, boards: DrawingMetadata[]) {
   return name;
 }
 
+function RenameDialog({ name, rename, close }: { name: string; rename: (name: string) => void; close: () => void }) {
+  return <WorkspaceDialog title="Rename board" close={close}>
+    <div className="workspace-form">
+      <InlineName className="workspace-text-input" label="Board name" value={name} commit={(value) => { rename(value); close(); }} cancel={close} />
+    </div>
+  </WorkspaceDialog>;
+}
+
 function Settings({ close, flush }: { close: () => void; flush: () => Promise<boolean> }) {
   const [fonts, setFonts] = useState<FontConfig>(EMPTY_FONTS);
   const [busy, setBusy] = useState(false);
@@ -54,21 +73,21 @@ function Settings({ close, flush }: { close: () => void; flush: () => Promise<bo
   useEffect(() => { void getFontConfig().then((value) => setFonts(value ?? EMPTY_FONTS)); }, []);
   return <WorkspaceDialog title="Custom fonts" close={close}>
     <div className="workspace-form">
-      <p>Upload a TTF, WOFF or WOFF2 font to replace the corresponding font on this device.
+      <p>Upload a TTF, OTF, WOFF or WOFF2 font to replace the corresponding font on this device.
         A custom code font renders code blocks as high-resolution images instead of vector graphics.</p>
       {(Object.keys(FONT_SLOTS) as (keyof FontConfig)[]).map((slot) => <div className="font-row" key={slot}>
         <div><strong>{FONT_SLOTS[slot]}</strong><small>
           {fonts[slot]?.type === "custom" ? fonts[slot].family : "Built-in font"}
         </small></div>
         <label className="workspace-button workspace-file-button">Upload<span className="sr-only"> {FONT_SLOTS[slot]} font</span>
-          <input type="file" accept=".ttf,.woff,.woff2" disabled={busy} onChange={async (event) => {
+          <input type="file" accept=".ttf,.otf,.woff,.woff2" disabled={busy} onChange={async (event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
             if (!file) return;
             setBusy(true);
             try {
-              if (!/\.(ttf|woff2?)$/i.test(file.name) || file.size > 15 * 1024 * 1024) {
-                throw new Error("Choose a TTF, WOFF, or WOFF2 file under 15 MB.");
+              if (!/\.(ttf|otf|woff2?)$/i.test(file.name) || file.size > 15 * 1024 * 1024) {
+                throw new Error("Choose a TTF, OTF, WOFF or WOFF2 file under 15 MB.");
               }
               const buffer = await file.arrayBuffer();
               await new FontFace("Exgalidraw font validation", buffer).load();
@@ -109,6 +128,16 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   const boardsOpen = useRef(false);
   const [docked, setDocked] = useState(() => localStorage.getItem(DOCKED_KEY) === "true");
   const [settings, showSettings] = useState(false);
+  const [storage, showStorage] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [exporting, setExporting] = useState<SceneSnapshot>();
+  const [sort, setSort] = useState<BoardSort>(() => {
+    const saved = localStorage.getItem(SORT_KEY);
+    return saved && Object.hasOwn(BOARD_SORTS, saved) ? saved as BoardSort : "edited";
+  });
+  const [picked, setPicked] = useState<ReadonlySet<string>>();
+  const boardsScroll = useRef(0);
+  const [blocked, setBlocked] = useState(false);
   const [search, setSearch] = useState("");
   const [collectionId, selectCollection] = useState("");
   const [confirm, setConfirm] = useState<Confirm>();
@@ -116,6 +145,9 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   const [reload, retryLoad] = useState(0);
   const canvas = useRef<CanvasHandle>(null);
   const busy = useRef(false);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  // The board that is open now, for work that was queued while another one was open.
+  const activeId = useRef<string>(undefined);
   const importInput = useRef<HTMLInputElement>(null);
   const { theme, preference, change: changeTheme } = useWorkspaceTheme();
   const [edits] = useState(createBoardEdits);
@@ -129,8 +161,25 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   }, []);
 
   useEffect(() => {
+    // Upgrading the database waits for windows of an older release to close.
+    const onBlocked = () => setBlocked(true);
+    const onOutdated = () => toast.warning("Exgalidraw was updated in another window.", {
+      id: "outdated", duration: Infinity, action: { label: "Reload", onClick: () => location.reload() },
+    });
+    window.addEventListener(DB_BLOCKED, onBlocked);
+    window.addEventListener(DB_OUTDATED, onOutdated);
+    return () => {
+      window.removeEventListener(DB_BLOCKED, onBlocked);
+      window.removeEventListener(DB_OUTDATED, onOutdated);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const boot = async () => {
+      if (await recoverStashes()) {
+        toast.info("Unsaved changes from an earlier session were recovered as a separate board.", { duration: 15_000 });
+      }
       const drawings = await refresh();
       if (cancelled) return;
       const saved = savedTabs();
@@ -143,9 +192,12 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
         await refresh();
       }
       if (!cancelled) {
+        activeId.current = drawing.id;
         setActive(drawing);
+        setInstance((value) => value + 1);
         setTabs(existing.includes(drawing.id) ? existing : [...existing, drawing.id]);
         setFailure(undefined);
+        setBlocked(false);
       }
     };
     void boot().catch((error) => { if (!cancelled) setFailure(describeError(error)); });
@@ -215,57 +267,111 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
   useEffect(() => { document.title = `${activeName} · Exgalidraw`; }, [activeName]);
 
   const flush = useCallback(async () => (await canvas.current?.flush()) ?? true, []);
-  const run = useCallback(async (work: () => Promise<void>) => {
-    if (busy.current) return;
-    busy.current = true;
-    try { await work(); }
-    catch (error) { toast.error(describeError(error)); }
-    finally { busy.current = false; }
+  const saveFirst = useCallback(async () => {
+    if (!(await flush())) throw new Error(UNSAVED);
+  }, [flush]);
+  /** Runs workspace operations one after another. None is dropped while another is in progress. */
+  const run = useCallback((work: () => Promise<void>) => {
+    queue.current = queue.current.then(async () => {
+      busy.current = true;
+      try { await work(); }
+      catch (error) { toast.error(describeError(error)); }
+      finally { busy.current = false; }
+    });
+    return queue.current;
   }, []);
+
+  /** Asks once for protection from automatic removal, after the first real edit. */
+  const protectedStorage = useRef(false);
+  const onSaved = useCallback((record: DrawingMetadata) => {
+    edits.saved(record);
+    if (protectedStorage.current) return;
+    protectedStorage.current = true;
+    void navigator.storage?.persisted?.().then((persisted) => persisted || navigator.storage.persist()).catch(() => {});
+  }, [edits]);
+
+  useEffect(() => {
+    let warned = false;
+    const check = async () => {
+      if (document.hidden) return;
+      const status = await storageStatus();
+      if (status?.low && !warned) {
+        warned = true;
+        toast.warning("Browser storage is almost full. New edits may soon fail to save.", {
+          duration: 15_000, action: { label: "Review", onClick: () => showStorage(true) },
+        });
+      }
+      const result = await runBackup();
+      if (result === "no permission") {
+        toast.warning("The scheduled backup needs access to its folder.", {
+          id: "backup-access", duration: Infinity,
+          action: { label: "Allow", onClick: () => void run(async () => {
+            if (await runBackup(true) === "saved") toast.success("Backup saved.");
+          }) },
+        });
+      }
+    };
+    const start = () => void check().catch((error) => {
+      toast.error(`The scheduled backup failed. ${describeError(error)}`, { id: "backup-failed", duration: 15_000 });
+    });
+    const first = setTimeout(start, 15_000);
+    const timer = setInterval(start, 15 * 60_000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [run]);
 
   /** Stores a preview of the open board for the board list. Failures only cost the preview. */
   const captureThumbnail = useCallback(async () => {
     const api = canvas.current?.api();
     const id = active?.id;
     if (!api || !id) return;
+    const scene = sceneSnapshot(api);
     try {
-      const thumbnail = await canvasThumbnail(api);
+      // The preview is drawn after the next board is on screen.
+      await new Promise((resolve) => "requestIdleCallback" in window ? requestIdleCallback(resolve, { timeout: 2000 }) : setTimeout(resolve, 200));
+      const thumbnail = await canvasThumbnail(scene);
       if (thumbnail === undefined) return;
       await setThumbnail(id, thumbnail);
       setBoards((current) => current.map((board) => board.id === id ? { ...board, thumbnail } : board));
     } catch { /* The board list falls back to an initial. */ }
   }, [active?.id]);
 
-  const switchTo = useCallback(async (board: Drawing) => {
-    await captureThumbnail();
+  const switchTo = useCallback((board: Drawing) => {
+    void captureThumbnail();
+    activeId.current = board.id;
     setActive(board);
     setTabs((current) => current.includes(board.id) ? current : [...current, board.id]);
   }, [captureThumbnail]);
 
   const openBoard = useCallback((id: string) => void run(async () => {
-    if (id === active?.id || !(await flush())) return;
+    if (id === activeId.current) return;
+    await saveFirst();
     const board = await getCanvas(id);
     if (!board) throw new Error("This board is no longer available.");
-    await switchTo(board);
-  }), [active?.id, flush, run, switchTo]);
+    switchTo(board);
+  }), [run, saveFirst, switchTo]);
 
-  const addBoard = () => void run(async () => {
-    if (!(await flush())) return;
-    const drawing = newCanvas(uniqueName("Untitled canvas", boards));
-    if (collectionId) drawing.collectionIds = [collectionId];
-    await saveDrawing(drawing);
-    await refresh();
-    await switchTo(drawing);
-  });
+  const addBoard = () => {
+    // A double-click on "New" means one board.
+    if (busy.current) return;
+    void run(async () => {
+      await saveFirst();
+      const drawing = newCanvas(uniqueName("Untitled canvas", boards));
+      const api = canvas.current?.api();
+      if (api) drawing.appState = inheritedState(api.getAppState());
+      if (collectionId) drawing.collectionIds = [collectionId];
+      await saveDrawing(drawing);
+      await refresh();
+      switchTo(drawing);
+    });
+  };
 
   const renameBoard = (id: string, name: string) => void run(async () => {
     await renameDrawing(id, name);
-    if (active?.id === id) setActive((current) => current && { ...current, name });
     await refresh();
   });
 
   const duplicateBoard = (id: string) => void run(async () => {
-    if (!(await flush())) return;
+    await saveFirst();
     const source = await getCanvas(id);
     if (!source) throw new Error("This board is no longer available.");
     const copy = {
@@ -279,34 +385,32 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
     toast.success(`Created “${copy.name}”.`);
   });
 
-  const removeBoard = (board: DrawingMetadata) => setConfirm({
-    title: "Delete board",
-    message: `“${board.name}” will be permanently deleted from this browser. This cannot be undone. Export a workspace backup first to keep a copy.`,
+  const removeBoards = (chosen: DrawingMetadata[]) => setConfirm({
+    title: chosen.length === 1 ? "Delete board" : `Delete ${chosen.length} boards`,
+    message: `${chosen.length === 1 ? `“${chosen[0].name}”` : `${chosen.length} boards`} will be permanently deleted from this browser. This cannot be undone. Export a workspace backup first to keep a copy.`,
     action: "Delete",
     run: async () => {
-      await deleteDrawing(board.id);
+      const ids = new Set(chosen.map((board) => board.id));
+      await deleteDrawings([...ids]);
+      setPicked(undefined);
       const remaining = await refresh();
-      setTabs((current) => current.filter((id) => id !== board.id));
-      if (active?.id === board.id) {
-        let next = remaining[0] ? await getCanvas(remaining[0].id) : undefined;
-        if (!next) {
-          next = newCanvas();
-          await saveDrawing(next);
-          await refresh();
-        }
-        const replacement = next;
-        setActive(replacement);
-        setTabs((current) => current.includes(replacement.id) ? current : [...current, replacement.id]);
+      setTabs((current) => current.filter((id) => !ids.has(id)));
+      if (!activeId.current || !ids.has(activeId.current)) return;
+      let next = remaining[0] ? await getCanvas(remaining[0].id) : undefined;
+      if (!next) {
+        next = newCanvas();
+        await saveDrawing(next);
+        await refresh();
       }
+      const replacement = next;
+      activeId.current = replacement.id;
+      setActive(replacement);
+      setTabs((current) => current.includes(replacement.id) ? current : [...current, replacement.id]);
     },
   });
 
-  const toggleCollection = (board: DrawingMetadata, id: string, enabled: boolean) => void run(async () => {
-    const current = await getCanvas(board.id);
-    if (!current) return;
-    const collectionIds = enabled ? [...new Set([...current.collectionIds, id])]
-      : current.collectionIds.filter((value) => value !== id);
-    await updateDrawing(board.id, { collectionIds });
+  const organize = (ids: string[], change: Parameters<typeof organizeBoards>[1]) => void run(async () => {
+    await organizeBoards(ids, change);
     await refresh();
   });
 
@@ -315,36 +419,102 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
     message: `The collection “${collection.name}” will be removed. Its boards are kept.`,
     action: "Delete collection",
     run: async () => {
-      for (const board of boards.filter((item) => item.collectionIds.includes(collection.id))) {
-        const current = await getCanvas(board.id);
-        if (current) {
-          await updateDrawing(board.id, { collectionIds: current.collectionIds.filter((id) => id !== collection.id) });
-        }
-      }
-      await deleteCollection(collection.id);
+      await dissolveCollection(collection.id);
       if (collectionId === collection.id) selectCollection("");
       await refresh();
     },
   });
 
+  const startExport = () => {
+    const api = canvas.current?.api();
+    // An open inline editor holds text that the scene does not have yet.
+    if (api) void run(async () => { await flush(); setExporting(sceneSnapshot(api)); });
+  };
+  const startRename = () => requestAnimationFrame(() => {
+    const title = document.querySelector<HTMLButtonElement>(".board-title-button");
+    // Small screens have no room for the title.
+    if (title?.offsetParent) title.click();
+    else setRenaming(true);
+  });
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof Element && event.target.closest(".code-inline-editor")) return;
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "o") {
+      const command = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      const act = (action: () => void) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!document.querySelector("dialog[open]")) importInput.current?.click();
-        return;
+        if (!event.repeat && !document.querySelector("dialog[open]")) action();
+      };
+      if (command && !event.altKey && !event.shiftKey && key === "s") {
+        return act(() => void run(async () => {
+          await saveFirst();
+          toast.success("Saved in this browser.", { id: "saved", duration: 1500 });
+        }));
       }
-      if (!active || !event.altKey || !(event.ctrlKey || event.metaKey) || tabs.length < 2) return;
+      if (command && !event.altKey && event.shiftKey && key === "e") return act(startExport);
+      if (event.target instanceof Element && event.target.closest(".code-inline-editor, .code-find")) return;
+      if (command && !event.altKey && !event.shiftKey && key === "o") return act(() => importInput.current?.click());
+      if (!event.altKey || !command || tabs.length < 2) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       const offset = event.key === "ArrowRight" ? 1 : -1;
-      openBoard(tabs[(tabs.indexOf(active.id) + offset + tabs.length) % tabs.length]);
+      openBoard(tabs[(tabs.indexOf(activeId.current ?? "") + offset + tabs.length) % tabs.length]);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, tabs, openBoard]);
+  });
+
+  const importFiles = (files: File[]) => void run(async () => {
+    await saveFirst();
+    const imported: Drawing[] = [];
+    let library = getLocalStorage<LibraryItems>(KeyForLibraryItems, []);
+    let libraryChanged = false;
+    let restored = false;
+    for (const file of files) {
+      try {
+        let entries = [file];
+        if (/\.zip$/i.test(file.name)) {
+          const backup = await importBackup(file);
+          if ("warnings" in backup) {
+            restored = true;
+            for (const warning of backup.warnings) toast.warning(warning);
+            library = mergeLibraryItems(getLocalStorage<LibraryItems>(KeyForLibraryItems, []), library);
+            continue;
+          }
+          entries = backup.entries;
+        }
+        for (const entry of entries) {
+          try {
+            if (/\.excalidrawlib$/i.test(entry.name)) {
+              library = mergeLibraryItems(library, await loadLibraryFromBlob(entry));
+              libraryChanged = true;
+            } else {
+              const board = await importCanvasFile(entry);
+              if (collectionId) board.collectionIds = [collectionId];
+              await saveDrawing(board);
+              imported.push(board);
+            }
+          } catch (error) {
+            toast.error(`${entry.name}: ${describeError(error)}`);
+          }
+        }
+      } catch (error) {
+        toast.error(`${file.name}: ${describeError(error)}`);
+      }
+    }
+    await refresh();
+    const last = imported.at(-1);
+    // The open canvas stores the library when it changes, and shows it at once.
+    if (libraryChanged || restored) await canvas.current?.api()?.updateLibrary({ libraryItems: library, merge: false });
+    if (last) {
+      switchTo(last);
+      setTabs((old) => [...new Set([...old, ...imported.map((board) => board.id)])]);
+      toast.success(imported.length === 1 ? `Imported “${last.name}”.` : `Imported ${imported.length} boards.`);
+    }
+    if (libraryChanged) toast.success("Excalidraw library imported.");
+    if (restored) toast.success("Workspace imported. Reload to apply any restored fonts.");
+  });
 
   const recover = (copy: boolean, content?: ReturnType<CanvasHandle["snapshot"]>) => void run(async () => {
     if (!active) return;
@@ -352,10 +522,15 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
       const duplicate = newCanvas(`${activeName} (recovered)`, content ?? canvas.current?.snapshot());
       await saveDrawing(duplicate);
       setTabs((current) => [...current, duplicate.id]);
+      activeId.current = duplicate.id;
       setActive(duplicate);
     } else {
       const newer = await getCanvas(active.id);
-      if (!newer) throw new Error("This board was deleted. Save your pending edits as a copy.");
+      if (!newer) {
+        // Deleted in another window, and the edits made here are not wanted.
+        retryLoad((value) => value + 1);
+        return;
+      }
       setActive(newer);
       setInstance((value) => value + 1);
     }
@@ -366,10 +541,15 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
 
   return <main className="exgalidraw-workspace">
     <div className="workspace-content">
-      {active ? <Provider key={`${active.id}:${instance}`}>
+      {active ? <BoardErrorBoundary key={`${active.id}:${instance}`} actions={<>
+        <button type="button" className="workspace-button" onClick={() => setInstance((value) => value + 1)}>Try again</button>
+        {boards.filter((board) => board.id !== active.id).slice(0, 1).map((board) =>
+          <button type="button" key={board.id} className="workspace-button" onClick={() => openBoard(board.id)}>Open “{board.name}”</button>)}
+        <button type="button" className="workspace-button workspace-primary" onClick={addBoard}>New board</button>
+      </>}><Provider>
         <CanvasEditor drawing={active} title={activeName} theme={theme} themePreference={preference} changeTheme={changeTheme} codeFont={codeFont}
-          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} onSaved={edits.saved}
-          rename={(name) => renameBoard(active.id, name)} newBoard={addBoard}
+          handle={canvas} recover={recover} openFile={() => importInput.current?.click()} importFiles={importFiles} onSaved={onSaved}
+          rename={(name) => renameBoard(active.id, name)} renameBoard={startRename} exportBoard={startExport} newBoard={addBoard}
           boardsOpen={boardsOpen.current} boardsDocked={docked}
           setBoardsDocked={(value) => {
             setDocked(value);
@@ -384,8 +564,16 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
           boardsPanel={<BoardsPanel boards={boards} edits={edits} collections={collections} activeId={active.id}
             search={search} setSearch={setSearch} collectionId={collectionId} selectCollection={selectCollection}
             refresh={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
-            open={openBoard} create={addBoard} rename={renameBoard} duplicate={duplicateBoard} remove={removeBoard}
-            toggleCollection={toggleCollection}
+            open={openBoard} create={addBoard} rename={renameBoard} duplicate={duplicateBoard} remove={removeBoards}
+            sort={sort} setSort={(value) => {
+              setSort(value);
+              try { localStorage.setItem(SORT_KEY, value); } catch { /* Preference only. */ }
+            }}
+            scroll={boardsScroll} picked={picked} setPicked={setPicked}
+            setPinned={(ids, pinned) => organize(ids, () => ({ pinned }))}
+            setMembership={(ids, id, enabled) => organize(ids, ({ collectionIds }) => ({
+              collectionIds: enabled ? [...new Set([...collectionIds, id])] : collectionIds.filter((value) => value !== id),
+            }))}
             createCollection={(name) => void run(async () => {
               const id = crypto.randomUUID();
               await createCollection({ id, name, createdAt: Date.now() });
@@ -405,94 +593,36 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
                   data-active={board.id === active.id} onSelect={() => openBoard(board.id)}>{board.name}</MainMenu.Item>)}
               </MainMenu.Sub.Content>
             </MainMenu.Sub>
-            <MainMenu.Item icon={<IconPencil size={16} />} onSelect={() => {
-              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".board-title-button")?.click());
-            }}>Rename board</MainMenu.Item>
+            <MainMenu.Item icon={<IconPencil size={16} />} onSelect={startRename}>Rename board</MainMenu.Item>
           </>}
-          exportMenu={<MainMenu.Sub>
-            <MainMenu.Sub.Trigger icon={<IconUpload size={16} />}>Export</MainMenu.Sub.Trigger>
-            <MainMenu.Sub.Content>
-              {([["excalidraw", "Excalidraw drawing"], ["png", "High-resolution PNG"],
-                ["svg", "SVG image"], ["pdf", "Presentation PDF"]] as const).map(([format, label]) =>
-                <MainMenu.Item key={format} onSelect={() => void run(async () => {
-                  const api = canvas.current?.api();
-                  if (api) await exportCanvas(api, activeName, format);
-                })}>{label}</MainMenu.Item>)}
-              <MainMenu.Item onSelect={() => void run(async () => { if (await flush()) await exportBackup(); })}>
-                Workspace backup
-              </MainMenu.Item>
-            </MainMenu.Sub.Content>
-          </MainMenu.Sub>}
-          settingsMenu={<MainMenu.Item icon={<IconSettings size={16} />} onSelect={() => showSettings(true)}>Custom fonts…</MainMenu.Item>}
+          exportMenu={<MainMenu.Item icon={<IconUpload size={16} />} onSelect={startExport} shortcut={keys("Ctrl+Shift+E")}>Export…</MainMenu.Item>}
+          settingsMenu={<>
+            <MainMenu.Item icon={<IconDatabase size={16} />} onSelect={() => showStorage(true)}>Storage and backups…</MainMenu.Item>
+            <MainMenu.Item icon={<IconTypography size={16} />} onSelect={() => showSettings(true)}>Custom fonts…</MainMenu.Item>
+          </>}
           openBoards={openBoardsPanel} />
-      </Provider> : <div className="workspace-empty">
+      </Provider></BoardErrorBoundary> : <div className="workspace-empty">
         {failure ? <><h2>Workspace unavailable</h2><p role="alert">{failure}</p>
           <button type="button" className="workspace-button" onClick={() => retryLoad((value) => value + 1)}>Try again</button></>
-          : <p>Opening workspace…</p>}
+          : <p role="status">{blocked ? "Close all other Exgalidraw windows and tabs to finish the update." : "Opening workspace…"}</p>}
       </div>}
     </div>
     <input ref={importInput} type="file" hidden multiple accept=".excalidraw,.excalidrawlib,.png,.svg,.zip" onChange={(event) => {
       const files = Array.from(event.target.files ?? []);
       event.target.value = "";
-      if (!files.length) return;
-      void run(async () => {
-        if (!(await flush())) return;
-        const imported: Drawing[] = [];
-        let library = getLocalStorage<LibraryItems>(KeyForLibraryItems, []);
-        let libraryChanged = false;
-        let restored = false;
-        for (const file of files) {
-          try {
-            const entries = /\.zip$/i.test(file.name) ? await importBackup(file) : [file];
-            if (!entries) {
-              restored = true;
-              library = mergeLibraryItems(getLocalStorage<LibraryItems>(KeyForLibraryItems, []), library);
-              continue;
-            }
-            for (const entry of entries) {
-              try {
-                if (/\.excalidrawlib$/i.test(entry.name)) {
-                  library = mergeLibraryItems(library, await loadLibraryFromBlob(entry));
-                  libraryChanged = true;
-                } else {
-                  const board = await importCanvasFile(entry);
-                  await saveDrawing(board);
-                  imported.push(board);
-                }
-              } catch (error) {
-                toast.error(`${entry.name}: ${describeError(error)}`);
-              }
-            }
-          } catch (error) {
-            toast.error(`${file.name}: ${describeError(error)}`);
-          }
-        }
-        if (libraryChanged || restored) setLocalStorage(KeyForLibraryItems, library);
-        await refresh();
-        if (imported.length) {
-          await captureThumbnail();
-          setTabs((old) => [...old, ...imported.map((board) => board.id)]);
-          setActive(imported.at(-1));
-        } else if (active && restored) {
-          setActive(await getCanvas(active.id));
-          setInstance((value) => value + 1);
-        } else if (libraryChanged) {
-          await canvas.current?.api()?.updateLibrary({ libraryItems: library });
-        }
-        if (imported.length) {
-          toast.success(imported.length === 1 ? `Imported “${imported[0].name}”.` : `Imported ${imported.length} boards.`);
-        }
-        if (libraryChanged) toast.success("Excalidraw library imported.");
-        if (restored) toast.success("Workspace imported. Reload to apply any restored fonts.");
-      });
+      if (files.length) importFiles(files);
     }} />
+    {exporting && <ExportDialog scene={exporting} name={activeName} dark={theme === "dark"} close={() => setExporting(undefined)} />}
+    {storage && <StorageDialog boards={boards} flush={flush} close={() => showStorage(false)} />}
+    {renaming && active && <RenameDialog name={activeName} rename={(name) => renameBoard(active.id, name)} close={() => setRenaming(false)} />}
+    <Toaster theme={theme} position="bottom-center" offset={{ bottom: 76 }} mobileOffset={{ bottom: 120 }} />
     {settings && <Settings close={() => showSettings(false)} flush={flush} />}
     {confirm && <WorkspaceDialog title={confirm.title} close={() => setConfirm(undefined)}
       host={document.querySelector(".boards-sidebar")}>
       <div className="workspace-form">
         <p>{confirm.message}</p>
         <div className="workspace-dialog-actions">
-          <button type="button" className="workspace-button" autoFocus onClick={() => setConfirm(undefined)}>Cancel</button>
+          <button type="button" className="workspace-button" data-autofocus onClick={() => setConfirm(undefined)}>Cancel</button>
           <button type="button" className="workspace-button workspace-danger" onClick={() => {
             const action = confirm.run;
             setConfirm(undefined);

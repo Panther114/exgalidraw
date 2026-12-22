@@ -1,8 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { atom, createStore, useAtomValue } from "jotai";
 import {
-  IconCheck, IconCopy, IconDots, IconFileImport, IconPencil, IconPlus, IconSearch, IconTrash, IconX,
+  IconCheck, IconCopy, IconDots, IconFileImport, IconFolder, IconListCheck, IconPencil, IconPin, IconPinnedOff, IconPlus,
+  IconSearch, IconTrash, IconX,
 } from "@tabler/icons-react";
 import type { Collection, DrawingMetadata } from "../editor/utils/indexdb";
 
@@ -48,7 +52,7 @@ export function InlineName({ value, label, commit, cancel, className }: {
     else cancel();
   };
   return <input ref={input} className={className ?? "boards-inline-name"} aria-label={label} value={draft}
-    maxLength={100} spellCheck={false}
+    maxLength={100} spellCheck={false} data-autofocus
     onChange={(event) => setDraft(event.target.value)}
     onBlur={() => finish(true)}
     onPointerDown={(event) => event.stopPropagation()}
@@ -89,7 +93,18 @@ function Menu({ anchor, close, children }: { anchor: HTMLElement; close: () => v
     };
   }, [anchor, close]);
   useEffect(() => { menu.current?.querySelector<HTMLElement>("button, input")?.focus(); }, []);
-  return createPortal(<div ref={menu} role="menu" className="boards-menu"
+  const onArrow = (event: ReactKeyboardEvent) => {
+    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("button") ?? []);
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === "ArrowDown" ? (current + 1) % items.length
+      : event.key === "ArrowUp" ? (current - 1 + items.length) % items.length
+        : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    items[next].focus();
+  };
+  return createPortal(<div ref={menu} role="menu" className="boards-menu" onKeyDown={onArrow}
     style={{ top: position?.top ?? -9999, left: position?.left ?? -9999 }}>{children}</div>, host);
 }
 
@@ -117,6 +132,35 @@ export function createBoardEdits() {
   };
 }
 
+export const BOARD_SORTS = { edited: "Last edited", name: "Name", created: "Date created" } as const;
+export type BoardSort = keyof typeof BOARD_SORTS;
+const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+/** Pinned boards first, then the chosen order. */
+export function sortBoards(boards: DrawingMetadata[], sort: BoardSort) {
+  return [...boards].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) ||
+    (sort === "name" ? byName.compare(a.name, b.name) : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt));
+}
+
+const termPattern = (terms: string[]) =>
+  new RegExp(`(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+
+function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return text;
+  // A capturing split puts the matches at the odd positions.
+  return text.split(termPattern(terms)).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part);
+}
+
+/** The part of a board's text around the first search term that its name does not explain. */
+export function searchExcerpt(name: string, text: string, terms: string[]) {
+  const missing = terms.filter((term) => !name.toLocaleLowerCase().includes(term));
+  const match = missing.length ? termPattern(missing).exec(text) : null;
+  if (!match) return;
+  const start = Math.max(0, match.index - 24);
+  const end = match.index + match[0].length + 60;
+  return `${start ? "…" : ""}${text.slice(start, end).replace(/\s+/g, " ").trim()}${end < text.length ? "…" : ""}`;
+}
+
 export type BoardsPanelProps = {
   edits: ReturnType<typeof createBoardEdits>;
   boards: DrawingMetadata[];
@@ -131,8 +175,16 @@ export type BoardsPanelProps = {
   create: () => void;
   rename: (id: string, name: string) => void;
   duplicate: (id: string) => void;
-  remove: (board: DrawingMetadata) => void;
-  toggleCollection: (board: DrawingMetadata, collectionId: string, enabled: boolean) => void;
+  remove: (boards: DrawingMetadata[]) => void;
+  setPinned: (ids: string[], pinned: boolean) => void;
+  setMembership: (ids: string[], collectionId: string, enabled: boolean) => void;
+  sort: BoardSort;
+  setSort: (sort: BoardSort) => void;
+  /** Scroll position of the list, kept while the editor is replaced by another board. */
+  scroll: RefObject<number>;
+  /** Boards ticked for a joint action, or undefined outside selection mode. */
+  picked: ReadonlySet<string> | undefined;
+  setPicked: (ids: ReadonlySet<string> | undefined) => void;
   createCollection: (name: string) => void;
   renameCollection: (id: string, name: string) => void;
   removeCollection: (collection: Collection) => void;
@@ -140,31 +192,65 @@ export type BoardsPanelProps = {
 };
 
 export function BoardsPanel(props: BoardsPanelProps) {
-  const { collections, activeId, search, collectionId } = props;
+  const { collections, activeId, collectionId, picked } = props;
+  const search = useDeferredValue(props.search);
   const edits = useAtomValue(editsAtom, { store: props.edits.store });
-  const boards = props.boards.map((board) => {
+  const boards = useMemo(() => props.boards.map((board) => {
     const edit = edits.get(board.id);
     return edit && edit.updatedAt >= board.updatedAt ? { ...board, ...edit } : board;
-  });
+  }), [props.boards, edits]);
   const [renaming, setRenaming] = useState<string>();
   const [menu, setMenu] = useState<{ board: DrawingMetadata; anchor: HTMLElement }>();
   const [collectionMenu, setCollectionMenu] = useState<{ collection: Collection; anchor: HTMLElement }>();
   const [naming, setNaming] = useState<"new" | string>();
-  const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = boards.filter((board) => {
+  const [bulkMenu, setBulkMenu] = useState<HTMLElement>();
+  const terms = useMemo(() => search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean), [search]);
+  const filtered = useMemo(() => sortBoards(boards.filter((board) => {
+    if (collectionId && !board.collectionIds.includes(collectionId)) return false;
+    if (!terms.length) return true;
     const text = `${board.name} ${board.searchText ?? ""}`.toLocaleLowerCase();
-    return (!collectionId || board.collectionIds.includes(collectionId)) && terms.every((term) => text.includes(term));
+    return terms.every((term) => text.includes(term));
+  }), props.sort), [boards, collectionId, terms, props.sort]);
+
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = props.scroll.current; }, [props.scroll]);
+  // The first click of a double-click on a name must not open the board yet.
+  const opening = useRef<{ id: string; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const openPending = useEffectEvent(() => {
+    const pending = opening.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    opening.current = undefined;
+    props.open(pending.id);
   });
+  const cancelPending = () => {
+    clearTimeout(opening.current?.timer);
+    opening.current = undefined;
+  };
+  // Closing the panel right after a click still opens the board.
+  useEffect(() => () => openPending(), []);
+  const lastPicked = useRef<string>(undefined);
+  const pick = (id: string, range: boolean) => {
+    const next = new Set(picked);
+    const from = range ? filtered.findIndex((board) => board.id === lastPicked.current) : -1;
+    const to = filtered.findIndex((board) => board.id === id);
+    if (from >= 0) for (const board of filtered.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(board.id);
+    else if (!next.delete(id)) next.add(id);
+    lastPicked.current = id;
+    props.setPicked(next);
+  };
+  const chosen = picked ? boards.filter((board) => picked.has(board.id)) : [];
+  const allPinned = chosen.length > 0 && chosen.every((board) => board.pinned);
 
   return <div className="boards-panel">
     <div className="boards-toolbar">
       <label className="boards-search">
         <IconSearch size={16} aria-hidden />
-        <input aria-label="Search boards" placeholder="Search boards" value={search}
+        <input aria-label="Search boards" placeholder="Search boards" value={props.search}
           onFocus={props.refresh}
-          onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape" && search) props.setSearch(""); }}
+          onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape" && props.search) props.setSearch(""); }}
           onChange={(event) => props.setSearch(event.target.value)} />
-        {search && <button type="button" className="boards-search-clear" aria-label="Clear search"
+        {props.search && <button type="button" className="boards-search-clear" aria-label="Clear search"
           onClick={() => props.setSearch("")}><IconX size={14} /></button>}
       </label>
       <button type="button" className="boards-button boards-button--primary" onClick={props.create} title="New board">
@@ -179,12 +265,20 @@ export function BoardsPanel(props: BoardsPanelProps) {
         ? <InlineName key={collection.id} className="boards-chip boards-chip--input" label="Collection name"
             value={collection.name} cancel={() => setNaming(undefined)}
             commit={(name) => { props.renameCollection(collection.id, name); setNaming(undefined); }} />
-        : <button type="button" key={collection.id} className="boards-chip" aria-pressed={collectionId === collection.id}
-            onClick={() => props.selectCollection(collection.id)}
-            onDoubleClick={() => setNaming(collection.id)}
-            onContextMenu={(event) => { event.preventDefault(); setCollectionMenu({ collection, anchor: event.currentTarget }); }}>
-            {collection.name}
-          </button>)}
+        : <span key={collection.id} className="boards-chip-group">
+            <button type="button" className="boards-chip" aria-pressed={collectionId === collection.id}
+              onClick={() => props.selectCollection(collection.id)}
+              onDoubleClick={() => setNaming(collection.id)}
+              onContextMenu={(event) => { event.preventDefault(); setCollectionMenu({ collection, anchor: event.currentTarget }); }}>
+              {collection.name}
+            </button>
+            {collectionId === collection.id && <button type="button" className="boards-chip-more" aria-haspopup="menu"
+              aria-label={`Options for collection ${collection.name}`} title="Rename or delete the collection"
+              aria-expanded={collectionMenu?.collection.id === collection.id}
+              onClick={(event) => setCollectionMenu(collectionMenu ? undefined : { collection, anchor: event.currentTarget })}>
+              <IconDots size={14} />
+            </button>}
+          </span>)}
       {naming === "new"
         ? <InlineName className="boards-chip boards-chip--input" label="New collection name" value=""
             cancel={() => setNaming(undefined)}
@@ -193,7 +287,18 @@ export function BoardsPanel(props: BoardsPanelProps) {
             onClick={() => setNaming("new")}><IconPlus size={14} /></button>}
     </div>
 
-    <ul className="boards-list" aria-label="Boards">
+    <div className="boards-arrange">
+      <label>Sort by <select aria-label="Sort boards" value={props.sort}
+        onKeyDown={(event) => event.stopPropagation()}
+        onChange={(event) => props.setSort(event.target.value as BoardSort)}>
+        {Object.entries(BOARD_SORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select></label>
+      <button type="button" aria-pressed={!!picked} onClick={() => props.setPicked(picked ? undefined : new Set())}>
+        <IconListCheck size={15} aria-hidden /> {picked ? "Done" : "Select"}
+      </button>
+    </div>
+
+    <ul ref={list} className="boards-list" aria-label="Boards" onScroll={(event) => { props.scroll.current = event.currentTarget.scrollTop; }}>
       {filtered.map((board) => <li key={board.id} className="boards-item" data-active={board.id === activeId}>
         {renaming === board.id
           ? <div className="boards-open">
@@ -204,25 +309,66 @@ export function BoardsPanel(props: BoardsPanelProps) {
                 <EditedTime time={board.updatedAt} />
               </span>
             </div>
-          : <button type="button" className="boards-open" aria-current={board.id === activeId ? "page" : undefined}
-              title="Open board. Double-click the name to rename."
-              onClick={() => props.open(board.id)}>
+          : <button type="button" className="boards-open" aria-current={!picked && board.id === activeId ? "page" : undefined}
+              role={picked ? "checkbox" : undefined} aria-checked={picked ? picked.has(board.id) : undefined}
+              title={picked ? undefined : "Open board. Double-click the name to rename."}
+              onClick={(event) => {
+                if (picked) return pick(board.id, event.shiftKey);
+                cancelPending();
+                const onName = event.detail > 0 && event.target instanceof Element && event.target.closest("strong");
+                if (!onName) props.open(board.id);
+                else if (event.detail === 1 && board.id !== activeId) {
+                  opening.current = { id: board.id, timer: setTimeout(() => openPending(), 250) };
+                }
+              }}>
+              {picked && <span className="boards-tick" data-checked={picked.has(board.id)} aria-hidden>
+                {picked.has(board.id) && <IconCheck size={13} stroke={3} />}
+              </span>}
               <Thumbnail board={board} />
               <span className="boards-meta">
-                <strong onDoubleClick={(event) => { event.stopPropagation(); setRenaming(board.id); }}>{board.name}</strong>
+                <strong onDoubleClick={() => { if (!picked) { cancelPending(); setRenaming(board.id); } }}>
+                  {board.pinned && <IconPin size={13} className="boards-pin" aria-label="Pinned" />}
+                  <Highlighted text={board.name} terms={terms} />
+                </strong>
+                <Excerpt board={board} terms={terms} />
                 <EditedTime time={board.updatedAt} />
               </span>
             </button>}
-        <button type="button" className="boards-more" aria-label={`Options for ${board.name}`} aria-haspopup="menu"
+        {!picked && <button type="button" className="boards-more" aria-label={`Options for ${board.name}`} aria-haspopup="menu"
           aria-expanded={menu?.board.id === board.id}
           onClick={(event) => setMenu(menu?.board.id === board.id ? undefined : { board, anchor: event.currentTarget })}>
           <IconDots size={16} />
-        </button>
+        </button>}
       </li>)}
     </ul>
     {!filtered.length && <p className="boards-empty">
       {boards.length ? "No boards match the current search or collection." : "No boards yet."}
     </p>}
+
+    {picked && <div className="boards-bulk" role="toolbar" aria-label="Selected boards">
+      <button type="button" className="boards-bulk-all" onClick={() =>
+        props.setPicked(filtered.every((board) => picked.has(board.id)) ? new Set() : new Set(filtered.map((board) => board.id)))}>
+        {chosen.length} selected
+      </button>
+      <button type="button" disabled={!chosen.length} aria-label={allPinned ? "Unpin selected boards" : "Pin selected boards"}
+        title={allPinned ? "Unpin" : "Pin"} onClick={() => props.setPinned(chosen.map((board) => board.id), !allPinned)}>
+        {allPinned ? <IconPinnedOff size={17} /> : <IconPin size={17} />}
+      </button>
+      <button type="button" disabled={!chosen.length || !collections.length} aria-haspopup="menu" aria-label="Collections of selected boards"
+        title="Collections" onClick={(event) => setBulkMenu(bulkMenu ? undefined : event.currentTarget)}><IconFolder size={17} /></button>
+      <button type="button" className="is-danger" disabled={!chosen.length} aria-label="Delete selected boards" title="Delete"
+        onClick={() => props.remove(chosen)}><IconTrash size={17} /></button>
+    </div>}
+    {bulkMenu && <Menu anchor={bulkMenu} close={() => setBulkMenu(undefined)}>
+      <div className="boards-menu-label">Collections</div>
+      {collections.map((collection) => {
+        const member = chosen.length > 0 && chosen.every((board) => board.collectionIds.includes(collection.id));
+        return <button type="button" role="menuitemcheckbox" aria-checked={member} key={collection.id}
+          onClick={() => props.setMembership(chosen.map((board) => board.id), collection.id, !member)}>
+          <span className="boards-menu-check">{member && <IconCheck size={15} />}</span>{collection.name}
+        </button>;
+      })}
+    </Menu>}
 
     <div className="boards-footer">
       <button type="button" className="boards-button" onClick={props.importFiles}>
@@ -235,6 +381,10 @@ export function BoardsPanel(props: BoardsPanelProps) {
       <button type="button" role="menuitem" onClick={() => { setMenu(undefined); setRenaming(menu.board.id); }}>
         <IconPencil size={16} aria-hidden /> Rename
       </button>
+      <button type="button" role="menuitem" onClick={() => { setMenu(undefined); props.setPinned([menu.board.id], !menu.board.pinned); }}>
+        {menu.board.pinned ? <IconPinnedOff size={16} aria-hidden /> : <IconPin size={16} aria-hidden />}
+        {menu.board.pinned ? "Unpin" : "Pin to top"}
+      </button>
       <button type="button" role="menuitem" onClick={() => { setMenu(undefined); props.duplicate(menu.board.id); }}>
         <IconCopy size={16} aria-hidden /> Duplicate
       </button>
@@ -244,7 +394,7 @@ export function BoardsPanel(props: BoardsPanelProps) {
           const member = menu.board.collectionIds.includes(collection.id);
           return <button type="button" role="menuitemcheckbox" aria-checked={member} key={collection.id}
             onClick={() => {
-              props.toggleCollection(menu.board, collection.id, !member);
+              props.setMembership([menu.board.id], collection.id, !member);
               setMenu({ ...menu, board: { ...menu.board, collectionIds: member
                 ? menu.board.collectionIds.filter((id) => id !== collection.id)
                 : [...menu.board.collectionIds, collection.id] } });
@@ -254,7 +404,7 @@ export function BoardsPanel(props: BoardsPanelProps) {
         })}
       </>}
       <hr />
-      <button type="button" role="menuitem" className="is-danger" onClick={() => { setMenu(undefined); props.remove(menu.board); }}>
+      <button type="button" role="menuitem" className="is-danger" onClick={() => { setMenu(undefined); props.remove([menu.board]); }}>
         <IconTrash size={16} aria-hidden /> Delete board
       </button>
     </Menu>}
@@ -271,6 +421,11 @@ export function BoardsPanel(props: BoardsPanelProps) {
       </button>
     </Menu>}
   </div>;
+}
+
+function Excerpt({ board, terms }: { board: DrawingMetadata; terms: string[] }) {
+  const excerpt = terms.length ? searchExcerpt(board.name, board.searchText ?? "", terms) : undefined;
+  return excerpt ? <span className="boards-excerpt"><Highlighted text={excerpt} terms={terms} /></span> : null;
 }
 
 function Thumbnail({ board }: { board: DrawingMetadata }) {

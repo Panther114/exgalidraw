@@ -1,10 +1,11 @@
 import {
   useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
-  type MouseEvent, type ReactNode, type Ref,
+  type DragEvent, type MouseEvent, type ReactNode, type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  CaptureUpdateAction, CommandPalette, Excalidraw, Footer, getSceneVersion, MainMenu, restoreElements, Sidebar,
+  CaptureUpdateAction, CommandPalette, Excalidraw, Footer, getSceneVersion, getStrokeWidthByKey, MainMenu, mutateElement,
+  restoreElements, Sidebar,
   viewportCoordsToSceneCoords, WelcomeScreen,
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
@@ -13,7 +14,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import type { ThemePreference } from "./use-workspace-theme";
 import { toast } from "sonner";
 import {
-  IconBooks, IconCode, IconFolderOpen, IconLayoutGrid, IconPlus, IconPresentation, IconPresentationOff,
+  IconBooks, IconCode, IconFolderOpen, IconLayoutGrid, IconPlus, IconPresentation, IconPresentationOff, IconUpload,
 } from "@tabler/icons-react";
 import SlideNavbar from "../editor/components/slide-navbar";
 import SlideNavigation from "../editor/components/slide-navigation";
@@ -22,20 +23,22 @@ import { useUpdateSlides } from "../editor/hooks/use-update-slides";
 import { showSlideQuickNavAtom, slideIdOrderListRef } from "../editor/store/presentation";
 import { orderAttributeLabel } from "../editor/type";
 import { KeyForLibraryItems, getLocalStorage, setLocalStorage } from "../editor/utils/local";
-import type { Drawing } from "../editor/utils/indexdb";
+import type { Drawing, DrawingMetadata } from "../editor/utils/indexdb";
 import { BrandLogo } from "./brand";
 import { InlineName } from "./boards-panel";
 import { ChangeEditor } from "./change-editor";
 import { getCode, parseFence, renderCode, toPlainText, type CodeBlock } from "./code-block";
 import { codeEdgeDrag } from "./code-resize";
 import { CodeEditor, CodePreview, CodeProperties, ScrollingCodeSelection } from "./code-editor";
+import { PresenterTools, presenterWindowAtom, SlideNotesEditor } from "./presenter";
+import { covers, followBox } from "./scene-geometry";
 import { withText } from "./text-element";
 import {
   acceptAll, changeMode, EMPTY_PENDING, finalText, getChanges, hasPending, plain, rejectAll, withChanges, withoutChanges,
   type ChangeState,
 } from "./text-changes";
 import { saveStatusAtom, useCanvasSave } from "./use-canvas-save";
-import { canvasContent } from "./workspace-files";
+import { canvasContent, hasEmbeddedScene, viewKey } from "./workspace-files";
 
 export interface CanvasHandle {
   revision: () => number;
@@ -49,11 +52,18 @@ export const BOARDS_SIDEBAR = "boards";
 const LANGUAGE_KEY = "exgalidraw-code-language";
 const MIN_STROKE = .25;
 const MAX_STROKE = 32;
+const STROKE_KEY = "exgalidraw-stroke-width";
 
-function strokeElement(element: ExcalidrawElement) {
-  return element.type === "rectangle" || element.type === "diamond" || element.type === "ellipse" ||
-    element.type === "line" || element.type === "arrow" || element.type === "freedraw";
+function savedStroke() {
+  try {
+    const width = Number(localStorage.getItem(STROKE_KEY));
+    if (width >= MIN_STROKE && width <= MAX_STROKE) return width;
+  } catch { /* Preference only. */ }
+  return null;
 }
+
+const STROKE_TYPES = new Set<string>(["rectangle", "diamond", "ellipse", "line", "arrow", "freedraw"]);
+const strokeElement = (element: ExcalidrawElement) => STROKE_TYPES.has(element.type);
 
 // The slider is quadratic so that the common 0.5–6 px range gets most of its travel.
 const toSlider = (width: number) => Math.round(Math.sqrt((width - MIN_STROKE) / (MAX_STROKE - MIN_STROKE)) * 1000);
@@ -152,22 +162,25 @@ function SaveIndicator({ save, recover }: {
   recover: (copy: boolean, content?: ReturnType<typeof canvasContent>) => void;
 }) {
   const status = useAtomValue(saveStatusAtom);
-  const failed = status === "Save failed" || status === "Newer version exists";
+  const retry = status === "Save failed" || status === "Browser storage is full";
+  const deleted = status === "Board was deleted";
+  const failed = retry || deleted || status === "Newer version exists";
   return <div className={failed ? "canvas-save" : "sr-only"} role="status">
     {status}
-    {status === "Save failed" && <button onClick={() => void save.flush()}>Retry</button>}
+    {retry && <button onClick={() => void save.flush()}>Retry</button>}
     {failed && <button onClick={() => {
       const snapshot = save.pending();
       recover(true, snapshot && canvasContent(...snapshot));
     }}>Save a copy</button>}
     {status === "Newer version exists" && <button onClick={() => recover(false)}>Reload newer version</button>}
+    {deleted && <button onClick={() => recover(false)}>Discard edits</button>}
   </div>;
 }
 
 export function CanvasEditor({
-  drawing, title, theme, themePreference, changeTheme, codeFont, handle, recover, openFile, onSaved,
+  drawing, title, theme, themePreference, changeTheme, codeFont, handle, recover, openFile, importFiles, onSaved,
   boardMenu, exportMenu, settingsMenu, openBoards,
-  boardsPanel, boardsOpen, boardsDocked, setBoardsDocked, onBoardsToggle, rename, newBoard,
+  boardsPanel, boardsOpen, boardsDocked, setBoardsDocked, onBoardsToggle, rename, renameBoard, exportBoard, newBoard,
 }: {
   drawing: Drawing;
   title: string;
@@ -178,7 +191,8 @@ export function CanvasEditor({
   handle: Ref<CanvasHandle>;
   recover: (copy: boolean, content?: ReturnType<typeof canvasContent>) => void;
   openFile: () => void;
-  onSaved: (drawing: Drawing) => void;
+  importFiles: (files: File[]) => void;
+  onSaved: (drawing: DrawingMetadata) => void;
   boardMenu: ReactNode;
   exportMenu: ReactNode;
   settingsMenu: ReactNode;
@@ -189,6 +203,9 @@ export function CanvasEditor({
   setBoardsDocked: (docked: boolean) => void;
   onBoardsToggle: (open: boolean) => void;
   rename: (name: string) => void;
+  /** Starts renaming, in place or in a dialog. */
+  renameBoard: () => void;
+  exportBoard: () => void;
   newBoard: () => void;
 }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
@@ -197,6 +214,10 @@ export function CanvasEditor({
   const [changing, setChanging] = useState<{ element: ExcalidrawTextElement; state: ChangeState } | null>(null);
   const changeOpen = useRef(false);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const draft = useRef<() => boolean>(null);
+  // A width set in pixels is the default for new shapes until a preset is chosen.
+  const strokeWidth = useRef(savedStroke());
+  const sized = useRef("");
   const [selection, setSelection] = useState<{ ids: string; width: number | null; stroke: boolean; code?: ExcalidrawElement }>({
     ids: "", width: null, stroke: false,
   });
@@ -223,15 +244,37 @@ export function CanvasEditor({
   const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
+  const presenterWindow = useAtomValue(presenterWindowAtom);
+  useEffect(() => {
+    // Text in an open inline editor belongs to every save, not only to those after it closes.
+    save.collect.current = () => {
+      if (!api || drag.current || !draft.current?.()) return;
+      save.queue(api.getSceneElements(), api.getAppState(), api.getFiles());
+    };
+    return () => { save.collect.current = undefined; };
+  }, [api, save.collect, save.queue]);
+  useEffect(() => {
+    if (!api) return;
+    // Other windows edit the same library.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === KeyForLibraryItems) {
+        void api.updateLibrary({ libraryItems: getLocalStorage<LibraryItems>(KeyForLibraryItems, []), merge: false });
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [api]);
   const setShowSlides = useSetAtom(showSlideQuickNavAtom);
   const area = useRef<HTMLDivElement>(null);
   const frames = useRef("");
   const interacted = useRef(false);
   const fences = useRef<ExcalidrawElement[]>([]);
+  // Fences that stay text: those present on opening, and those restored by undoing a conversion.
+  const keptFences = useRef(new Map<string, string>());
   const lastChange = useRef<{
-    version: number; count: number; view: string; files?: BinaryFiles;
+    version: number; count: number; view: string; files?: BinaryFiles; tool: string; editing?: string;
     selected?: AppState["selectedElementIds"];
-  }>({ version: -1, count: -1, view: "" });
+  }>({ version: -1, count: -1, view: "", tool: "" });
   useLayoutEffect(() => setHost(area.current), []);
 
   const strokeSlot = useHostSlot(selection.stroke && !presentationMode, (root) => {
@@ -282,6 +325,7 @@ export function CanvasEditor({
     flush: save.flush,
     api: () => api,
     snapshot: () => {
+      save.collect.current?.();
       const snapshot = save.pending();
       if (snapshot) return canvasContent(...snapshot);
       return api ? canvasContent(api.getSceneElements(), api.getAppState(), api.getFiles()) : undefined;
@@ -296,22 +340,28 @@ export function CanvasEditor({
     const changeType = previous.type !== element.type;
     const id = changeType ? crypto.randomUUID() : element.id;
     const next = { ...element, id, link: previous.link, opacity: opacity ?? previous.opacity, boundElements: previous.boundElements };
+    const resized = next.x !== previous.x || next.y !== previous.y || next.width !== previous.width || next.height !== previous.height;
+    const labels = new Map<string, { x: number; y: number }>();
+    const updated = elements.flatMap((old): ExcalidrawElement[] => {
+      if (old.id === previous.id) {
+        return changeType ? [{ ...old, isDeleted: true, index: null, version: old.version + 1 }, next] : [next];
+      }
+      if (old.type !== "arrow" || old.isDeleted || (!changeType && !resized) ||
+          (old.startBinding?.elementId !== previous.id && old.endBinding?.elementId !== previous.id)) return [old];
+      const arrow = followBox(old, previous, next);
+      labels.set(old.id, { x: arrow.x + arrow.width / 2 - old.x - old.width / 2, y: arrow.y + arrow.height / 2 - old.y - old.height / 2 });
+      return [{
+        ...arrow,
+        startBinding: old.startBinding?.elementId === previous.id ? { ...old.startBinding, elementId: id } : old.startBinding,
+        endBinding: old.endBinding?.elementId === previous.id ? { ...old.endBinding, elementId: id } : old.endBinding,
+        version: old.version + 1, versionNonce: crypto.getRandomValues(new Uint32Array(1))[0] >>> 1,
+      }];
+    });
     api.updateScene({
-      elements: elements.flatMap((old): ExcalidrawElement[] => {
-        if (old.id === previous.id) {
-          return changeType ? [{ ...old, isDeleted: true, index: null, version: old.version + 1 }, next] : [next];
-        }
-        if (changeType && old.type === "arrow" &&
-            (old.startBinding?.elementId === previous.id || old.endBinding?.elementId === previous.id)) {
-          return [{
-            ...old,
-            startBinding: old.startBinding?.elementId === previous.id ? { ...old.startBinding, elementId: id } : old.startBinding,
-            endBinding: old.endBinding?.elementId === previous.id ? { ...old.endBinding, elementId: id } : old.endBinding,
-            version: old.version + 1,
-          }];
-        }
-        return [old];
-      }),
+      elements: labels.size ? updated.map((item) => {
+        const shift = item.type === "text" && item.containerId ? labels.get(item.containerId) : undefined;
+        return shift ? { ...item, x: item.x + shift.x, y: item.y + shift.y, version: item.version + 1 } : item;
+      }) : updated,
       appState: { selectedElementIds: { [id]: true }, selectedGroupIds: {} },
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
@@ -419,6 +469,8 @@ export function CanvasEditor({
     fences.current = [];
     for (const element of pending) {
       if (element.type !== "text") continue;
+      // Undoing the conversion brings this text back. It then stays as it is.
+      keptFences.current.set(element.id, element.originalText);
       const fence = parseFence(element.originalText ?? element.text);
       if (!fence) continue;
       try {
@@ -450,10 +502,14 @@ export function CanvasEditor({
         });
       }
     }
+    const drawn = state.newElement as ExcalidrawElement | null;
+    if (drawn && drawn.id !== sized.current && strokeElement(drawn)) {
+      sized.current = drawn.id;
+      if (strokeWidth.current !== null) mutateElement(drawn, new Map() as never, { strokeWidth: strokeWidth.current });
+    }
     const version = getSceneVersion(elements);
-    const view = [state.scrollX, state.scrollY, state.zoom.value, state.viewBackgroundColor, state.gridModeEnabled,
-      state.currentItemStrokeColor, state.currentItemBackgroundColor, state.currentItemFontFamily,
-      state.currentItemStrokeWidthKey, state.currentItemFontSize].join();
+    const view = viewKey(state);
+    const tool = `${state.activeTool.type}:${state.currentItemStrokeWidthKey}`;
     const last = lastChange.current;
     const sceneChanged = version !== last.version || elements.length !== last.count;
     const selectionChanged = state.selectedElementIds !== last.selected;
@@ -461,8 +517,12 @@ export function CanvasEditor({
       if (interacted.current) save.queue(elements, state, files);
       else save.prime(elements, state, files);
     }
-    lastChange.current = { version, count: elements.length, selected: state.selectedElementIds, view, files };
-    if (!sceneChanged && !selectionChanged) return;
+    const editingText = state.editingTextElement?.id;
+    const typed = last.editing && !editingText ? last.editing : undefined;
+    lastChange.current = {
+      version, count: elements.length, selected: state.selectedElementIds, view, files, tool, editing: editingText,
+    };
+    if (!sceneChanged && !selectionChanged && !typed && tool === last.tool) return;
 
     const map = new Map<string, ExcalidrawElement>();
     let frameKey = "";
@@ -471,9 +531,10 @@ export function CanvasEditor({
       if (element.isDeleted) continue;
       if (state.selectedElementIds[element.id]) map.set(element.id, element);
       if (element.type === "frame" || element.frameId) frameKey += `${element.id}:${element.versionNonce},`;
-      if (sceneChanged && element.type === "text" && !element.containerId && !element.locked && !changeMode(element) &&
-          element.id !== state.editingTextElement?.id && element.originalText?.trimStart().startsWith("```")) {
-        fenced.push(element);
+      if ((sceneChanged || typed) && element.type === "text" && !element.containerId && !element.locked && !changeMode(element) &&
+          element.id !== editingText && element.originalText?.trimStart().startsWith("```")) {
+        if (last.version === -1) keptFences.current.set(element.id, element.originalText);
+        else if (keptFences.current.get(element.id) !== element.originalText) fenced.push(element);
       }
     }
     if (fenced.length && interacted.current && !state.editingTextElement) {
@@ -482,13 +543,16 @@ export function CanvasEditor({
     }
     const selected = Object.keys(state.selectedElementIds).flatMap((id) => map.get(id) ?? []);
     const strokes = selected.filter(strokeElement);
-    const width = strokes.length && strokes.every((element) => element.strokeWidth === strokes[0].strokeWidth)
-      ? strokes[0].strokeWidth : null;
+    const drawing = !selected.length && STROKE_TYPES.has(state.activeTool.type);
+    const width = drawing
+      ? strokeWidth.current ?? getStrokeWidthByKey(state.activeTool.type as ExcalidrawElement["type"], state.currentItemStrokeWidthKey)
+      : strokes.length && strokes.every((element) => element.strokeWidth === strokes[0].strokeWidth) ? strokes[0].strokeWidth : null;
     const ids = selected.map((element) => element.id).join(" ");
     const code = selected.length === 1 && getCode(selected[0]) ? selected[0] : undefined;
-    setSelection((old) => old.ids === ids && old.width === width &&
+    const stroke = drawing || strokes.length > 0;
+    setSelection((old) => old.ids === ids && old.width === width && old.stroke === stroke &&
         old.code?.id === code?.id && old.code?.versionNonce === code?.versionNonce
-      ? old : { ids, width, code, stroke: strokes.length > 0 });
+      ? old : { ids, width, code, stroke });
     if (frameKey !== frames.current) {
       frames.current = frameKey;
       updateSlides(elements.filter((element) => !element.isDeleted), files);
@@ -498,16 +562,38 @@ export function CanvasEditor({
   const hit = (event: MouseEvent) => {
     if (!api || presentationMode || !(event.target instanceof HTMLCanvasElement)) return;
     const point = viewportCoordsToSceneCoords({ clientX: event.clientX, clientY: event.clientY }, api.getAppState());
-    const element = api.getSceneElements().findLast((element) => {
-      const centerX = element.x + element.width / 2;
-      const centerY = element.y + element.height / 2;
-      const dx = point.x - centerX;
-      const dy = point.y - centerY;
-      const x = dx * Math.cos(element.angle) + dy * Math.sin(element.angle);
-      const y = -dx * Math.sin(element.angle) + dy * Math.cos(element.angle);
-      return element.type !== "frame" && Math.abs(x) <= element.width / 2 && Math.abs(y) <= element.height / 2;
+    const tolerance = 8 / api.getAppState().zoom.value;
+    return { point, element: api.getSceneElements().findLast((element) => covers(element, point, tolerance)) };
+  };
+
+  const redropped = useRef(false);
+  /** Opens dropped drawings as boards. Excalidraw would replace the current board with them. */
+  const onDrop = (event: DragEvent) => {
+    interacted.current = true;
+    if (redropped.current) return;
+    const files = Array.from(event.dataTransfer.files);
+    const drawings = files.filter((file) => /\.(excalidraw|zip)$/i.test(file.name));
+    if (drawings.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      importFiles(drawings);
+      return;
+    }
+    const [picture] = files;
+    if (files.length !== 1 || !(/\.(png|svg)$/i.test(picture.name) || /^image\/(png|svg)/.test(picture.type))) return;
+    // Only the content tells a plain picture from an exported drawing.
+    event.preventDefault();
+    event.stopPropagation();
+    const { target } = event;
+    const { clientX, clientY } = event;
+    void hasEmbeddedScene(picture).catch(() => false).then((embedded) => {
+      if (embedded) return importFiles([picture]);
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(picture);
+      redropped.current = true;
+      target.dispatchEvent(new window.DragEvent("drop", { bubbles: true, cancelable: true, clientX, clientY, dataTransfer }));
+      redropped.current = false;
     });
-    return { point, element };
   };
 
   const startPresentation = () => {
@@ -516,7 +602,8 @@ export function CanvasEditor({
     handleTogglePresentation();
   };
   const closePresentation = useEffectEvent(() => {
-    if (!document.fullscreenElement) handleTogglePresentation();
+    // Opening the presenter window also leaves full screen.
+    if (!document.fullscreenElement && !presenterWindow) handleTogglePresentation();
   });
   useEffect(() => {
     if (!presentationMode) return;
@@ -566,7 +653,7 @@ export function CanvasEditor({
       if (drag.current) event.stopPropagation();
       else if (preview) setPreview(undefined);
     }}
-    onDropCapture={() => { interacted.current = true; }}
+    onDropCapture={onDrop}
     onPasteCapture={() => { interacted.current = true; }}
     onKeyDownCapture={(event) => {
       interacted.current = true;
@@ -601,6 +688,17 @@ export function CanvasEditor({
         event.stopPropagation();
         edit({ element: selection.code });
       }
+    }}
+    onClickCapture={(event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('[data-testid^="strokeWidth-"]')) return;
+      strokeWidth.current = null;
+      try { localStorage.removeItem(STROKE_KEY); } catch { /* Preference only. */ }
+      // The preset may be the one that is already active, which changes no state.
+      requestAnimationFrame(() => {
+        if (!api) return;
+        lastChange.current.tool = "";
+        onChange(api.getSceneElementsIncludingDeleted(), api.getAppState(), api.getFiles());
+      });
     }}
     onPointerDownCapture={(event) => {
       interacted.current = true;
@@ -676,6 +774,8 @@ export function CanvasEditor({
         showDeprecatedFonts={false} isCollaborating={false} detectScroll
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}
         onLibraryChange={(items) => {
+          // Writing an unchanged library would echo between windows.
+          if (localStorage.getItem(KeyForLibraryItems) === JSON.stringify(items)) return;
           try { setLocalStorage(KeyForLibraryItems, items); }
           catch { window.dispatchEvent(new Event("exgalidraw-library-error")); }
         }}
@@ -687,6 +787,8 @@ export function CanvasEditor({
             </button>
           : state.viewModeEnabled ? null
             : <div className="workspace-top-right">
+                {isMobile && <button type="button" className="workspace-mobile-code" title="Insert code block" aria-label="Insert code block"
+                  onClick={() => insertCode()}><IconCode size={20} stroke={1.5} /></button>}
                 <Sidebar.Trigger name={BOARDS_SIDEBAR} title="Boards" icon={<IconLayoutGrid size={20} stroke={1.5} />} />
                 {isMobile && <Sidebar.Trigger name="default" tab="library" title="Library"
                   icon={<IconBooks size={20} stroke={1.5} />} />}
@@ -697,7 +799,6 @@ export function CanvasEditor({
           <MainMenu.Separator />
           <MainMenu.Item icon={<IconFolderOpen size={16} />} onSelect={openFile} shortcut="Ctrl+O">Open</MainMenu.Item>
           {exportMenu}
-          <MainMenu.DefaultItems.SaveAsImage />
           <MainMenu.Item icon={<IconCode size={16} />} onSelect={() => insertCode()} shortcut="Alt+C">
             Insert code block
           </MainMenu.Item>
@@ -718,7 +819,9 @@ export function CanvasEditor({
           { label: "New board", category: "Exgalidraw", keywords: ["canvas", "create"], perform: newBoard },
           { label: "Browse boards", category: "Exgalidraw", keywords: ["gallery", "switch", "open"], perform: openBoards },
           { label: "Rename board", category: "Exgalidraw", keywords: ["title", "name"],
-            perform: () => requestAnimationFrame(() => area.current?.querySelector<HTMLButtonElement>(".board-title-button")?.click()) },
+            perform: renameBoard },
+          { label: "Export board", category: "Exgalidraw", shortcut: "Ctrl+Shift+E", icon: <IconUpload size={16} />,
+            keywords: ["png", "svg", "pdf", "excalidraw", "download", "save", "image"], perform: exportBoard },
           { label: "Open file", category: "Exgalidraw", shortcut: "Ctrl+O", keywords: ["import"], perform: openFile },
         ]} />
         <WelcomeScreen>
@@ -745,12 +848,17 @@ export function CanvasEditor({
           <Sidebar.Header><span className="boards-sidebar-title">Boards</span></Sidebar.Header>
           {boardsPanel}
         </Sidebar>
-        <Footer>{(slides.length > 0 || presentationMode) && <SlideNavigation excalidrawAPI={api} />}</Footer>
+        <Footer>{(slides.length > 0 || presentationMode) && <SlideNavigation excalidrawAPI={api}>
+          {presentationMode && <PresenterTools api={api} host={host} />}
+        </SlideNavigation>}</Footer>
       </Excalidraw>
       {strokeSlot && createPortal(<StrokeWidth key={selection.ids} value={selection.width}
         commit={(width) => {
           if (!api) return;
+          strokeWidth.current = width;
+          try { localStorage.setItem(STROKE_KEY, String(width)); } catch { /* Preference only. */ }
           const ids = api.getAppState().selectedElementIds;
+          if (!selection.ids) return setSelection((old) => ({ ...old, width }));
           api.updateScene({
             elements: api.getSceneElementsIncludingDeleted().map((element) =>
               !element.isDeleted && ids[element.id] && strokeElement(element) && !element.locked && element.strokeWidth !== width
@@ -773,6 +881,7 @@ export function CanvasEditor({
         <div className="ToolIcon__icon" aria-hidden><IconCode size={20} stroke={1.5} /></div>
       </button>, toolSlot)}
     </div>
+    <SlideNotesEditor api={api} />
     <SlideNavbar excalidrawAPI={api} close={() => setShowSlides(false)} onReorder={(ids) => {
       if (!api) return;
       const order = new Map(ids.map((id, index) => [id, index]));
@@ -832,9 +941,13 @@ export function CanvasEditor({
     {editing && api && <CodeEditor key={editing.element.id} api={api} element={editing.element}
       font={codeFont} canvasTheme={theme} close={() => edit(null)} initial={getCode(editing.element)!}
       discard={() => removeElement(editing.element.id)}
-      save={(code) => { updateCode(editing.element, code); }} />}
+      draftRef={draft}
+      save={(code) => {
+        const current = api.getSceneElements().find((item) => item.id === editing.element.id);
+        updateCode(current ?? editing.element, code);
+      }} />}
     {changing && api && <ChangeEditor key={changing.element.id} api={api} element={changing.element}
-      initial={changing.state} canvasTheme={theme} close={closeChanges}
+      draftRef={draft} initial={changing.state} canvasTheme={theme} close={closeChanges}
       commit={(state) => commitChanges(changing.element, state)} />}
   </div>;
 }

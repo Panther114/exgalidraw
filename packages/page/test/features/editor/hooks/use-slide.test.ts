@@ -18,6 +18,7 @@ interface FakeExcalidrawAPI {
   setViewport: Mock;
   updateScene: Mock;
   getSceneElements: Mock;
+  getAppState: Mock;
 }
 
 describe("useSlide", () => {
@@ -27,6 +28,7 @@ describe("useSlide", () => {
       setViewport: vi.fn(),
       updateScene: vi.fn(),
       getSceneElements: vi.fn(),
+      getAppState: vi.fn(() => ({ scrollX: 11, scrollY: 22, zoom: { value: 0.5 } })),
     };
     globalJotaiStore.set(slidesAtom, [
       {
@@ -54,6 +56,12 @@ describe("useSlide", () => {
     await waitFor(() => {
       expect(result.current.presentationMode).toBe(true);
     });
+    excalidrawAPI.getAppState.mockReturnValue({ scrollX: 900, scrollY: 900, zoom: { value: 2 } });
+    result.current.handleTogglePresentation();
+    // The view from before the presentation comes back.
+    await waitFor(() => expect(excalidrawAPI.updateScene).toHaveBeenLastCalledWith({
+      appState: { viewModeEnabled: false, scrollX: 11, scrollY: 22, zoom: { value: 0.5 } },
+    }));
   });
 
   test("should change slideGlobalIndex", async () => {

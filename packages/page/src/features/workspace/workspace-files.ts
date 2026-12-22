@@ -1,5 +1,5 @@
-import { exportToCanvas, exportToSvg, getCommonBounds, loadFromBlob, restoreElements } from "@excalidraw/excalidraw";
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { exportToBlob, exportToCanvas, exportToSvg, getCommonBounds, loadFromBlob, restoreElements } from "@excalidraw/excalidraw";
+import type { ExcalidrawElement, NonDeletedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
 import { getFontConfig, saveFontConfig, type FontConfig } from "excali-shared";
 import { getCode, toPlainText } from "./code-block";
@@ -47,50 +47,83 @@ function fileJson(file: BinaryFiles[string]) {
   return json;
 }
 
+/*
+ * Joining large images into one string takes a while and rarely gives a new
+ * result, so the previous string is reused while a board shows the same files.
+ */
+let joinedFiles: { files: BinaryFiles[string][]; ids: string[]; json: string } = { files: [], ids: [], json: "{}" };
+function filesJson(ids: string[], files: BinaryFiles) {
+  if (ids.length !== joinedFiles.ids.length ||
+      !ids.every((id, index) => id === joinedFiles.ids[index] && files[id] === joinedFiles.files[index])) {
+    joinedFiles = {
+      ids, files: ids.map((id) => files[id]),
+      json: `{${ids.map((id) => `${JSON.stringify(id)}:${fileJson(files[id])}`).join(",")}}`,
+    };
+  }
+  return joinedFiles.json;
+}
+
+/** The parts of the editor state that are stored with a board. */
+const VIEW_KEYS = ["scrollX", "scrollY", "zoom", "viewBackgroundColor", "gridSize", "gridStep", "gridModeEnabled",
+  "objectsSnapModeEnabled",
+  "zenModeEnabled", "bindingPreference", "isMidpointSnappingEnabled"] as const;
+const TOOL_KEYS = ["currentItemStrokeColor", "currentItemBackgroundColor", "currentItemFillStyle",
+  "currentItemStrokeWidthKey", "currentItemStrokeStyle", "currentItemStrokeVariability", "currentItemRoughness",
+  "currentItemOpacity", "currentItemRoundness", "currentItemArrowType", "currentItemStartArrowhead",
+  "currentItemEndArrowhead", "currentItemFontFamily", "currentItemFontSize", "currentItemTextAlign"] as const;
+const STORED_KEYS = [...VIEW_KEYS, ...TOOL_KEYS] as const;
+
+const pick = (state: Partial<AppState>, keys: readonly (keyof AppState)[]) =>
+  Object.fromEntries(keys.map((key) => [key, state[key]]));
+/** Changes whenever a stored part of the editor state does. */
+export const viewKey = (state: AppState) => STORED_KEYS
+  .map((key) => key === "zoom" ? state.zoom.value : state[key]).join();
+/** The state of a new board that continues with the tools of the current one. */
+export const inheritedState = (state: AppState) =>
+  JSON.stringify(pick(state, [...TOOL_KEYS, "gridModeEnabled", "gridSize", "gridStep", "objectsSnapModeEnabled",
+    "zenModeEnabled", "bindingPreference", "isMidpointSnappingEnabled"]));
+
 export function canvasContent(elements: readonly ExcalidrawElement[], state: Partial<AppState>, files: BinaryFiles) {
   const parts: string[] = [];
-  const fileParts: string[] = [];
   const seenFiles = new Set<string>();
   const search: string[] = [];
   for (const element of elements) {
     if (element.isDeleted) continue;
+    const code = getCode(element);
+    // A code block that has just been inserted or cleared holds nothing yet.
+    // Storing it would leave a blank box behind if the window closes now.
+    if (code && !code.source.trim()) continue;
     parts.push(elementJson(element));
     if (element.type === "image" && element.fileId && files[element.fileId] && !seenFiles.has(element.fileId)) {
       seenFiles.add(element.fileId);
-      fileParts.push(`${JSON.stringify(element.fileId)}:${fileJson(files[element.fileId])}`);
     }
     if (element.type === "text") search.push(element.originalText ?? element.text);
-    const code = getCode(element);
     if (code) search.push(code.source);
   }
-  const {
-    scrollX, scrollY, zoom, viewBackgroundColor, gridSize, gridStep, gridModeEnabled,
-    currentItemStrokeColor, currentItemBackgroundColor, currentItemStrokeWidthKey,
-    currentItemFontFamily, currentItemFontSize, currentItemStrokeStyle, currentItemRoughness,
-  } = state;
   return {
     elements: `[${parts.join(",")}]`,
-    appState: JSON.stringify({
-      scrollX, scrollY, zoom, viewBackgroundColor, gridSize, gridStep, gridModeEnabled,
-      currentItemStrokeColor, currentItemBackgroundColor, currentItemStrokeWidthKey,
-      currentItemFontFamily, currentItemFontSize, currentItemStrokeStyle, currentItemRoughness,
-    }),
-    files: `{${fileParts.join(",")}}`,
+    appState: JSON.stringify(pick(state, STORED_KEYS)),
+    files: filesJson([...seenFiles], files),
     searchText: search.join("\n"),
   };
 }
 
 const THUMBNAIL_ELEMENT_LIMIT = 5000;
 
+export type SceneSnapshot = { elements: readonly NonDeletedExcalidrawElement[]; appState: AppState; files: BinaryFiles };
+
+export function sceneSnapshot(api: ExcalidrawImperativeAPI): SceneSnapshot {
+  return { elements: api.getSceneElements(), appState: api.getAppState(), files: api.getFiles() };
+}
+
 /** Renders a small WebP preview of the scene for the board list. */
-export async function canvasThumbnail(api: ExcalidrawImperativeAPI): Promise<string | undefined> {
-  const elements = api.getSceneElements();
+export async function canvasThumbnail({ elements, appState, files }: SceneSnapshot): Promise<string | undefined> {
   if (!elements.length) return "";
   if (elements.length > THUMBNAIL_ELEMENT_LIMIT) return undefined;
   const canvas = await exportToCanvas({
     elements,
-    appState: { ...api.getAppState(), exportBackground: true, exportWithDarkMode: false },
-    files: api.getFiles(),
+    appState: { ...appState, exportBackground: true, exportWithDarkMode: false },
+    files,
     exportPadding: 16,
     getDimensions: (width: number, height: number) => {
       const scale = Math.min(2 * 96 / width, 2 * 64 / height, 2);
@@ -106,49 +139,78 @@ export async function importCanvasFile(file: File) {
     canvasContent(elements, { ...appState, scrollX: undefined, scrollY: undefined, zoom: undefined }, files));
 }
 
-function scene(api: ExcalidrawImperativeAPI) {
-  const appState = api.getAppState();
-  return {
-    elements: api.getSceneElements(),
-    appState: { ...appState, exportBackground: true, exportWithDarkMode: appState.theme === "dark" },
-    files: api.getFiles(),
-  };
+/** Whether a dropped picture carries an Excalidraw scene, in which case it opens as a board. */
+export async function hasEmbeddedScene(file: File) {
+  if (!/\.(png|svg)$/i.test(file.name) && !/^image\/(png|svg)/.test(file.type)) return false;
+  return new TextDecoder("latin1").decode(await file.arrayBuffer()).includes("application/vnd.excalidraw+json");
 }
 
-export async function exportCanvas(api: ExcalidrawImperativeAPI, name: string, format: "excalidraw" | "png" | "svg" | "pdf") {
-  const filename = sanitizeFilename(name) || "drawing";
-  const data = scene(api);
+export type ExportFormat = "excalidraw" | "png" | "svg" | "pdf";
+export type ExportOptions = {
+  dark: boolean;
+  background: boolean;
+  /** Pixels per canvas unit for PNG and PDF. */
+  scale: number;
+  /** Export these elements instead of the whole board. */
+  selection?: ReadonlySet<string>;
+  /** Write code blocks as plain text, for editing in upstream Excalidraw. */
+  plainCode: boolean;
+  /** Add the drawing itself to PNG and SVG files, so that they can be opened as a board again. */
+  embedScene: boolean;
+};
+export type ExportResult = { blob: Blob; filename: string; /** The scale after size limits. */ scale: number };
+
+// Browsers refuse larger canvases, or return them empty.
+const MAX_SIDE = 16_000;
+const MAX_AREA = 120_000_000;
+export const fitScale = (width: number, height: number, scale: number, side = MAX_SIDE, area = MAX_AREA) =>
+  Math.min(scale, side / Math.max(width, height, 1), Math.sqrt(area / Math.max(width * height, 1)));
+
+/** Selected elements, with the contents of selected frames and the labels of selected shapes. */
+export function selectedElements(elements: readonly NonDeletedExcalidrawElement[], ids: ReadonlySet<string>) {
+  return elements.filter((element) => ids.has(element.id) || (element.frameId && ids.has(element.frameId)) ||
+    (element.type === "text" && element.containerId && ids.has(element.containerId)));
+}
+
+export async function renderExport(
+  { elements: all, appState, files }: SceneSnapshot, name: string, format: ExportFormat, options: ExportOptions,
+): Promise<ExportResult> {
+  const filename = `${sanitizeFilename(name) || "drawing"}.${format}`;
+  const elements = options.selection ? selectedElements(all, options.selection) : all;
   if (format === "excalidraw") {
-    const compatible = data.elements.map((element) => {
+    const compatible = options.plainCode ? elements.map((element) => {
       const code = getCode(element);
       return code ? toPlainText(element, code.source) : element;
-    });
-    const plain = canvasContent(compatible, data.appState, data.files);
+    }) : elements;
+    const plain = canvasContent(compatible, appState, files);
     const payload = {
       type: "excalidraw", version: 2, source: location.origin,
       elements: JSON.parse(plain.elements), appState: JSON.parse(plain.appState), files: JSON.parse(plain.files),
     };
-    downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), `${filename}.excalidraw`);
-    return;
+    return { blob: new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), filename, scale: 1 };
   }
-  if (!data.elements.length) throw new Error("Add something to the canvas before exporting.");
+  if (!elements.length) throw new Error("Add something to the canvas before exporting.");
+  const data = {
+    elements, files,
+    appState: { ...appState, exportBackground: options.background, exportWithDarkMode: options.dark,
+      exportEmbedScene: options.embedScene && (format === "png" || format === "svg") },
+  };
   if (format === "svg") {
     const svg = await exportToSvg(data);
-    downloadBlob(new Blob([svg.outerHTML], { type: "image/svg+xml" }), `${filename}.svg`);
-    return;
+    return { blob: new Blob([svg.outerHTML], { type: "image/svg+xml" }), filename, scale: 1 };
   }
-  const getDimensions = (width: number, height: number) => {
-    const scale = Math.min(4, 4096 / Math.max(width, height, 1));
+  let used = options.scale;
+  const dimensions = (side?: number, area?: number) => (width: number, height: number) => {
+    const scale = fitScale(width, height, options.scale, side, area);
+    used = Math.min(used, scale);
     return { width: Math.max(1, Math.ceil(width * scale)), height: Math.max(1, Math.ceil(height * scale)), scale };
   };
   if (format === "png") {
-    const canvas = await exportToCanvas({ ...data, getDimensions });
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
-    if (!blob) throw new Error("The browser could not encode this canvas.");
-    downloadBlob(blob, `${filename}.png`);
-    return;
+    const blob = await exportToBlob({ ...data, mimeType: "image/png", getDimensions: dimensions() })
+      .catch((cause: unknown) => { throw new Error("The browser could not encode this image. Choose a lower scale.", { cause }); });
+    return { blob, filename, scale: used };
   }
-  const frames = data.elements
+  const frames = elements
     .filter((element) => element.type === "frame")
     .sort((a, b) => (a.customData?.[orderAttributeLabel] ?? Infinity) - (b.customData?.[orderAttributeLabel] ?? Infinity));
   const { jsPDF } = await import("jspdf");
@@ -158,9 +220,9 @@ export async function exportCanvas(api: ExcalidrawImperativeAPI, name: string, f
       ...data,
       exportingFrame: frame,
       exportPadding: frame ? 0 : 12,
-      getDimensions,
+      getDimensions: dimensions(8_000, 40_000_000),
     });
-    const [minX, minY, maxX, maxY] = getCommonBounds(frame ? [frame] : data.elements);
+    const [minX, minY, maxX, maxY] = getCommonBounds(frame ? [frame] : elements);
     const size = Math.max(maxX - minX, maxY - minY, 1);
     const longest = Math.min(1200, Math.max(240, size));
     const ratio = longest / Math.max(canvas.width, canvas.height);
@@ -171,10 +233,14 @@ export async function exportCanvas(api: ExcalidrawImperativeAPI, name: string, f
     else pdf.addPage([width, height], orientation);
     pdf.addImage(canvas, "PNG", 0, 0, width, height, undefined, "FAST");
   }
-  pdf?.save(`${filename}.pdf`);
+  return { blob: pdf!.output("blob"), filename, scale: used };
 }
 
-export async function exportBackup() {
+const two = (value: number) => String(value).padStart(2, "0");
+export const backupName = (date = new Date()) => `exgalidraw-backup-${date.getFullYear()}-${two(date.getMonth() + 1)}-` +
+  `${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}.zip`;
+
+export async function createBackup(): Promise<Blob> {
   const [{ default: JSZip }, workspace, fonts] = await Promise.all([
     import("jszip"), readWorkspace(), getFontConfig(),
   ]);
@@ -190,20 +256,28 @@ export async function exportBackup() {
       }
     }
   }
-  downloadBlob(await zip.generateAsync({ type: "blob", compression: "DEFLATE" }), "exgalidraw-workspace.zip");
+  return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
 
-export async function importBackup(file: File) {
+export async function exportBackup() {
+  downloadBlob(await createBackup(), backupName());
+}
+
+/**
+ * Restores a workspace backup, or returns the drawings and libraries of any
+ * other ZIP. `warnings` lists the parts that could not be restored.
+ */
+export async function importBackup(file: File): Promise<{ entries: File[] } | { warnings: string[] }> {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const manifest = await zip.file("workspace.json")?.async("string");
   if (!manifest) {
-    const entries = zip.file(/\.(excalidraw|excalidrawlib)$/i);
+    const entries = zip.file(/^(?!__MACOSX\/).*\.(excalidraw|excalidrawlib)$/i);
     if (!entries.length) throw new Error("The ZIP contains no Excalidraw drawings or libraries.");
-    return Promise.all(entries.map(async (entry) => {
+    return { entries: await Promise.all(entries.map(async (entry) => {
       const name = entry.name.split("/").at(-1)!;
       return new File([await entry.async("arraybuffer")], name, { type: "application/json" });
-    }));
+    })) };
   }
   const data = manifest && JSON.parse(manifest);
   if (data?.format !== "exgalidraw" || data.version !== 1 ||
@@ -228,6 +302,7 @@ export async function importBackup(file: File) {
       updatedAt: typeof drawing.updatedAt === "number" ? drawing.updatedAt : Date.now(),
       thumbnail: typeof drawing.thumbnail === "string" ? drawing.thumbnail : "",
       collectionIds: drawing.collectionIds.flatMap((id) => ids.get(id) ?? []),
+      ...(drawing.pinned === true ? { pinned: true } : {}),
     };
   });
   const fonts: FontConfig = { ...(await getFontConfig() ?? { handwriting: null, normal: null, code: null }) };
@@ -240,9 +315,15 @@ export async function importBackup(file: File) {
     }
   }
   await importWorkspace(drawings, collections);
-  const library = getLocalStorage<LibraryItems>(KeyForLibraryItems, []);
-  const known = new Set(library.map((item) => item.id));
-  setLocalStorage(KeyForLibraryItems, [...library, ...data.library.filter((item: { id: string }) => !known.has(item.id))]);
-  await saveFontConfig(fonts);
-  return null;
+  // The boards are restored. A problem with the rest is reported, because
+  // failing here would invite a second import that duplicates every board.
+  const warnings: string[] = [];
+  try {
+    const library = getLocalStorage<LibraryItems>(KeyForLibraryItems, []);
+    const known = new Set(library.map((item) => item.id));
+    setLocalStorage(KeyForLibraryItems, [...library, ...data.library.filter((item: { id: string }) => !known.has(item.id))]);
+  } catch { warnings.push("The shape library did not fit in the browser storage."); }
+  try { await saveFontConfig(fonts); }
+  catch { warnings.push("The custom fonts could not be saved."); }
+  return { warnings };
 }

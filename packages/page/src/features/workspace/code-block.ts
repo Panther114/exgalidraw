@@ -20,9 +20,31 @@ import yaml from "highlight.js/lib/languages/yaml";
 import xml from "highlight.js/lib/languages/xml";
 import css from "highlight.js/lib/languages/css";
 import markdown from "highlight.js/lib/languages/markdown";
+import kotlin from "highlight.js/lib/languages/kotlin";
+import swift from "highlight.js/lib/languages/swift";
+import php from "highlight.js/lib/languages/php";
+import ruby from "highlight.js/lib/languages/ruby";
+import scala from "highlight.js/lib/languages/scala";
+import lua from "highlight.js/lib/languages/lua";
+import dart from "highlight.js/lib/languages/dart";
+import perl from "highlight.js/lib/languages/perl";
+import haskell from "highlight.js/lib/languages/haskell";
+import elixir from "highlight.js/lib/languages/elixir";
+import julia from "highlight.js/lib/languages/julia";
+import matlab from "highlight.js/lib/languages/matlab";
+import powershell from "highlight.js/lib/languages/powershell";
+import dockerfile from "highlight.js/lib/languages/dockerfile";
+import makefile from "highlight.js/lib/languages/makefile";
+import ini from "highlight.js/lib/languages/ini";
+import graphql from "highlight.js/lib/languages/graphql";
+import scss from "highlight.js/lib/languages/scss";
+import latex from "highlight.js/lib/languages/latex";
+import diff from "highlight.js/lib/languages/diff";
 
 const grammars = {
   python, javascript, typescript, java, c, cpp, csharp, go, rust, r, sql, bash, json, yaml, html: xml, css, markdown,
+  kotlin, swift, php, ruby, scala, lua, dart, perl, haskell, elixir, julia,
+  matlab, powershell, dockerfile, makefile, ini, graphql, scss, latex, diff,
 };
 for (const [language, grammar] of Object.entries(grammars)) {
   hljs.registerLanguage(language, grammar);
@@ -31,7 +53,10 @@ for (const [language, grammar] of Object.entries(grammars)) {
 export const languages = {
   python: "Python", javascript: "JavaScript", typescript: "TypeScript", java: "Java", c: "C", cpp: "C++",
   csharp: "C#", go: "Go", rust: "Rust", r: "R", sql: "SQL", bash: "Shell", json: "JSON", yaml: "YAML",
-  html: "HTML", css: "CSS", markdown: "Markdown", text: "Plain text",
+  html: "HTML", css: "CSS", markdown: "Markdown",
+  kotlin: "Kotlin", swift: "Swift", php: "PHP", ruby: "Ruby", scala: "Scala", lua: "Lua", dart: "Dart", perl: "Perl", haskell: "Haskell",
+  elixir: "Elixir", julia: "Julia", matlab: "MATLAB", powershell: "PowerShell", dockerfile: "Dockerfile", makefile: "Makefile", ini: "TOML / INI", graphql: "GraphQL", scss: "SCSS", latex: "LaTeX", diff: "Diff",
+  text: "Plain text",
 };
 
 /** Short names accepted after a ``` fence, mapped to a supported language. */
@@ -39,6 +64,9 @@ const ALIASES: Record<string, keyof typeof languages> = {
   py: "python", python3: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript",
   "c++": "cpp", cc: "cpp", cs: "csharp", golang: "go", rs: "rust", sh: "bash", shell: "bash", zsh: "bash",
   yml: "yaml", xml: "html", md: "markdown", txt: "text", plain: "text", plaintext: "text",
+  kt: "kotlin", rb: "ruby", pl: "perl", hs: "haskell", ex: "elixir", exs: "elixir", jl: "julia", m: "matlab",
+  ps: "powershell", ps1: "powershell", pwsh: "powershell", docker: "dockerfile", make: "makefile", mk: "makefile",
+  toml: "ini", gql: "graphql", sass: "scss", tex: "latex", patch: "diff",
 };
 
 export function resolveLanguage(name: string): keyof typeof languages | undefined {
@@ -172,28 +200,27 @@ export function getCode(element: ExcalidrawElement): CodeBlock | undefined {
   }
 }
 
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#x27": "'" };
+
 export function codeTokens(code: CodeBlock): Token[] {
   if (code.language === "text") return [{ text: code.source, syntax: "default" }];
-  const highlighted = hljs.highlight(code.source, { language: code.language, ignoreIllegals: true });
-  const document = new DOMParser().parseFromString(highlighted.value, "text/html");
+  const { value } = hljs.highlight(code.source, { language: code.language, ignoreIllegals: true });
+  // The result holds only <span class="…">, </span> and five escaped characters.
+  // Reading it directly is several times faster than building a document per keystroke.
   const tokens: Token[] = [];
-  const visit = (node: Node, inherited: string) => {
-    if (node.nodeType === 3) {
-      tokens.push({ text: node.textContent ?? "", syntax: inherited });
-      return;
+  const scopes = ["default"];
+  for (const [part] of value.matchAll(/<[^>]*>|[^<]+/g)) {
+    if (part === "</span>") scopes.pop();
+    else if (part[0] !== "<") {
+      tokens.push({ text: part.replace(/&(amp|lt|gt|quot|#x27);/g, (_, name: keyof typeof ENTITIES) => ENTITIES[name]), syntax: scopes.at(-1)! });
+    } else {
+      // highlight.js marks sub-scopes with trailing underscores: "hljs-title function_".
+      const names = /class="([^"]*)"/.exec(part)?.[1].split(" ") ?? [];
+      const scope = names.find((name) => name.startsWith("hljs-"));
+      const modifiers = names.filter((name) => name.endsWith("_")).map((name) => name.slice(0, -1));
+      scopes.push(scope ? [scope.slice(5), ...modifiers].join(".") : scopes.at(-1)!);
     }
-    let syntax = inherited;
-    if (node instanceof Element) {
-      const scope = [...node.classList].find((name) => name.startsWith("hljs-"));
-      if (scope) {
-        // highlight.js marks sub-scopes with trailing underscores: "hljs-title function_".
-        const modifiers = [...node.classList].filter((name) => name.endsWith("_")).map((name) => name.slice(0, -1));
-        syntax = [scope.slice(5), ...modifiers].join(".");
-      }
-    }
-    node.childNodes.forEach((child) => visit(child, syntax));
-  };
-  visit(document.body, "default");
+  }
   return tokens;
 }
 
@@ -206,7 +233,10 @@ export function parseFence(text: string): { language: CodeBlock["language"]; sou
   const match = /^```([^\n`]*)\n?([\s\S]*?)\n?(?:```\s*)?$/.exec(text.trimStart());
   if (!match) return;
   const language = match[1].trim() ? resolveLanguage(match[1]) : "python";
-  if (!language) return;
+  // A fence without any code would become an invisible, blank block.
+  if (!language || !match[2].trim()) return;
+  // Prose after the closing fence is not code. Leave such a text box alone.
+  if (/^```\s*$/m.test(match[2])) return;
   return { language, source: match[2] };
 }
 
@@ -242,6 +272,18 @@ function measure(font: string) {
   return measureContext;
 }
 
+// Typing changes one line at a time, so the widths of all other lines are reused.
+const widths = new Map<string, Map<string, number>>();
+function lineWidth(line: string, font: string) {
+  let known = widths.get(font);
+  if (!known || known.size > 20_000) widths.set(font, known = new Map());
+  let width = known.get(line);
+  if (width === undefined) known.set(line, width = measure(font).measureText(expandTabs(line)).width);
+  return width;
+}
+// A font that finishes loading invalidates everything measured with its fallback.
+if (typeof document !== "undefined") document.fonts?.addEventListener?.("loadingdone", () => widths.clear());
+
 export function codeMetrics(code: CodeBlock, font: string) {
   const context = measure(font);
   const lines = code.source.split(/\r\n?|\n/);
@@ -249,7 +291,7 @@ export function codeMetrics(code: CodeBlock, font: string) {
   // Gutter: numbers right-aligned before a divider; code starts after a gap.
   const gutter = code.lineNumbers ? Math.ceil(CODE_PADDING_X * .75 + digits + CODE_GUTTER_GAP) : 0;
   let origin = code.lineNumbers ? gutter + CODE_GUTTER_GAP : CODE_PADDING_X;
-  const contentWidth = lines.reduce((longest, line) => Math.max(longest, context.measureText(expandTabs(line)).width), 0);
+  const contentWidth = lines.reduce((longest, line) => Math.max(longest, lineWidth(line, font)), 0);
   const placeNotes = () => code.annotations?.length
     ? noteLayout(code.annotations, lines, text => context.measureText(expandTabs(text)).width,
       origin, CODE_PADDING_Y, CODE_LINE_HEIGHT)
@@ -271,7 +313,7 @@ export function codeMetrics(code: CodeBlock, font: string) {
   };
 }
 
-function splitLines(code: CodeBlock) {
+export function splitLines(code: CodeBlock) {
   const lines: Token[][] = [[]];
   for (const token of codeTokens(code)) {
     token.text.replace(/\r\n?/g, "\n").split("\n").forEach((text, index) => {
@@ -282,7 +324,14 @@ function splitLines(code: CodeBlock) {
   return lines;
 }
 
-const escapeXml = (text: string) => text.replace(/[&<>"]/g, (character) =>
+/** XML cannot hold control characters, such as the escapes in pasted terminal output. Show their symbols. */
+export function printable(text: string) {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, (character) => String.fromCharCode(0x2400 + character.charCodeAt(0)))
+    .replace(/[\x7f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+}
+
+const escapeXml = (text: string) => printable(text).replace(/[&<>"]/g, (character) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]!);
 
 function toBase64(text: string) {
@@ -391,7 +440,7 @@ function renderPng(code: CodeBlock, font: string) {
       ctx.fillStyle = tokenColor(token, code.theme);
       const prefix = expandTabs(consumed);
       consumed += token.text;
-      ctx.fillText(expandTabs(consumed).slice(prefix.length), origin + measure(font).measureText(prefix).width, y);
+      ctx.fillText(printable(expandTabs(consumed).slice(prefix.length)), origin + measure(font).measureText(prefix).width, y);
     }
   });
   return { width, height, dataURL: canvas.toDataURL("image/png"), mimeType: "image/png" as const };

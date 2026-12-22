@@ -749,7 +749,9 @@ export function useAgentBridge({
       getDrawingFullData,
       getCollections,
       saveDrawing,
-      updateDrawing,
+      updateDrawing: async (id, updates) => {
+        if (!(await updateDrawing(id, updates))) throw new Error("Drawing not found");
+      },
       deleteDrawing,
       createCollection,
       updateCollection,

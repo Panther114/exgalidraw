@@ -7,6 +7,7 @@ import {
   slideGlobalIndexAtom,
   slideIdOrderListRef,
   slidesAtom,
+  viewBeforePresentationAtom,
 } from "../store/presentation";
 import { updateFrameElements } from "../utils/excalidraw-api.helper";
 
@@ -16,6 +17,7 @@ export const useSlide = (excalidrawAPI: ExcalidrawImperativeAPI | null) => {
   const toggleShowSlideQuickNav = useSetAtom(showSlideQuickNavAtom);
   const updateSlideIndex = useSetAtom(slideGlobalIndexAtom);
   const slides = useAtomValue(slidesAtom);
+  const [viewBefore, setViewBefore] = useAtom(viewBeforePresentationAtom);
 
   const scrollToSlide = useCallback(
     (targetSlide: { index?: number; id?: string }) => {
@@ -38,31 +40,34 @@ export const useSlide = (excalidrawAPI: ExcalidrawImperativeAPI | null) => {
   );
 
   const handleTogglePresentation = useCallback(() => {
-    setPresentationMode((mode) => {
-      const newMode = !mode;
-      if (newMode) {
-        toggleShowSlideQuickNav(false);
-        if (Array.isArray(slideIdOrderListRef.current)) {
-          // issue: the id order changed, but the cached orderedSlides in scrollToSlide function is not updated yet
-          const slideId = slideIdOrderListRef.current[0];
-
-          slideIdOrderListRef.current = null;
-          requestAnimationFrame(() => {
-            scrollToSlide({ id: slideId });
-            updateSlideIndex(0);
-          });
-        } else {
-          requestAnimationFrame(() => {
-            scrollToSlide({ index: 0 });
-          });
-        }
-      }
+    const starting = !presentationMode;
+    setPresentationMode(starting);
+    if (!starting) {
       requestAnimationFrame(() => {
-        excalidrawAPI?.updateScene({ appState: { viewModeEnabled: newMode } });
+        const view = viewBefore ?? excalidrawAPI?.getAppState();
+        if (!view) return;
+        const { scrollX, scrollY, zoom } = view;
+        // A slide transition that is still running would move the canvas away again.
+        excalidrawAPI?.setViewport(null);
+        excalidrawAPI?.updateScene({ appState: { viewModeEnabled: false, scrollX, scrollY, zoom } });
       });
-      return newMode;
+      return;
+    }
+    if (excalidrawAPI) {
+      const { scrollX, scrollY, zoom } = excalidrawAPI.getAppState();
+      setViewBefore({ scrollX, scrollY, zoom });
+    }
+    toggleShowSlideQuickNav(false);
+    // The slides may have been reordered while the ordered list here is not updated yet.
+    const firstId = slideIdOrderListRef.current?.[0];
+    slideIdOrderListRef.current = null;
+    requestAnimationFrame(() => {
+      excalidrawAPI?.updateScene({ appState: { viewModeEnabled: true } });
+      scrollToSlide(firstId ? { id: firstId } : { index: 0 });
+      updateSlideIndex(0);
     });
-  }, [excalidrawAPI, scrollToSlide]);
+  }, [excalidrawAPI, presentationMode, scrollToSlide, setPresentationMode, setViewBefore, toggleShowSlideQuickNav,
+    updateSlideIndex, viewBefore]);
 
   const slidePrev = useCallback(() => {
     const nextSlideIndex = Math.max(0, currentSlide - 1);
@@ -77,6 +82,7 @@ export const useSlide = (excalidrawAPI: ExcalidrawImperativeAPI | null) => {
   return {
     presentationMode,
     slides,
+    currentSlide,
     scrollToSlide,
     slidePrev,
     slideNext,

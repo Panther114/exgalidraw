@@ -58,7 +58,7 @@ async function boot() {
       codeFont = '"Exgalidraw Code", monospace';
     } catch { /* Use the bundled monospace stack if the configured font fails. */ }
   }
-  root.render(<><Workspace codeFont={codeFont} /><Toaster /></>);
+  root.render(<Workspace codeFont={codeFont} />);
   if (import.meta.env.PROD && "serviceWorker" in navigator && !("__TAURI_INTERNALS__" in window)) {
     void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: "none" })
       .then((registration) => {

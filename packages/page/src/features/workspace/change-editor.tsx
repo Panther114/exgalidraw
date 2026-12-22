@@ -1,7 +1,9 @@
 import { applyDarkModeFilter, sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
 import type { ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref,
+} from "react";
 import { toast } from "sonner";
 import { textFontFamily } from "./text-element";
 import {
@@ -32,13 +34,15 @@ function readSelection(field: HTMLTextAreaElement): Selection {
  * visible face — deleted ones included — so the caret and the selection line
  * up with what is on screen.
  */
-export function ChangeEditor({ api, element, initial, commit, close, canvasTheme }: {
+export function ChangeEditor({ api, element, initial, commit, close, canvasTheme, draftRef }: {
   api: ExcalidrawImperativeAPI;
   element: ExcalidrawTextElement;
   initial: ChangeState;
   commit: (state: ChangeState) => void;
   close: () => void;
   canvasTheme: "light" | "dark";
+  /** Writes the open draft to the scene. Returns whether there was anything to write. */
+  draftRef: Ref<() => boolean>;
 }) {
   const [state, setState] = useState(initial);
   const [composing, setComposing] = useState<string>();
@@ -53,6 +57,7 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
   const redo = useRef<Snapshot[]>([]);
   const clickedInside = useRef(false);
   const finished = useRef(false);
+  const committed = useRef(initial);
   const page = applyDarkModeFilter(api.getAppState().viewBackgroundColor, canvasTheme === "dark");
 
   const apply = useCallback((result: Tracked, previous: Selection) => {
@@ -182,10 +187,19 @@ export function ChangeEditor({ api, element, initial, commit, close, canvasTheme
     }
   };
 
+  useImperativeHandle(draftRef, () => () => {
+    const draft = current.current;
+    // Emptying the box deletes it, which waits until editing ends.
+    if (finished.current || !draft.value || sameState(draft, committed.current)) return false;
+    try { commit(draft); } catch { return false; /* Reported when editing ends. */ }
+    committed.current = draft;
+    return true;
+  });
+
   const finish = () => {
     if (finished.current) return;
     try {
-      if (!sameState(current.current, initial)) commit(current.current);
+      if (!sameState(current.current, committed.current)) commit(current.current);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The changes could not be saved.");
       return;

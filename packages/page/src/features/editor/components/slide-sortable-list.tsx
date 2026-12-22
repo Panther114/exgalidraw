@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Slide } from "../type";
-import { DndContext } from "@dnd-kit/core";
+import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { slideIdOrderListRef } from "../store/presentation";
 import {
   SortableContext,
   arrayMove,
   horizontalListSortingStrategy,
+  sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import SlideItem from "./slide-item";
 
@@ -21,8 +22,15 @@ const SlideSortableList = ({
 }: SlideSortableListProps) => {
   const isSwapping = useRef(false);
   const [localSlideList, updateLocalSlideList] = useState(initialSlides);
+  useEffect(() => updateLocalSlideList(initialSlides), [initialSlides]);
+  // Without a distance, every press starts a drag and swallows the click.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
   return (
     <DndContext
+      sensors={sensors}
       onDragStart={() => {
         isSwapping.current = true;
       }}
@@ -32,18 +40,12 @@ const SlideSortableList = ({
         }, 100);
         if (event.over?.id && event.active.id !== event.over?.id) {
           const { active, over } = event;
-          updateLocalSlideList((slides) => {
-            const oldIndex = slides.findIndex(
-              (it) => it.id === (active.id as string)
-            );
-            const newIndex = slides.findIndex(
-              (it) => it.id === (over.id as string)
-            );
-            let newSlides = arrayMove(slides, oldIndex, newIndex);
-            slideIdOrderListRef.current = newSlides.map((it) => it.id);
-            onOrderChange && onOrderChange(slideIdOrderListRef.current);
-            return newSlides;
-          });
+          const oldIndex = localSlideList.findIndex((it) => it.id === active.id);
+          const newIndex = localSlideList.findIndex((it) => it.id === over.id);
+          const newSlides = arrayMove(localSlideList, oldIndex, newIndex);
+          updateLocalSlideList(newSlides);
+          slideIdOrderListRef.current = newSlides.map((it) => it.id);
+          onOrderChange?.(slideIdOrderListRef.current);
         }
       }}
     >
