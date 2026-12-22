@@ -26,7 +26,7 @@ detail, read the doc relevant to your task (links below).
 ## Hard constraints (do not break these)
 
 - **pnpm** (package manager) + **tsx** (TS script runtime), not bun/npm/yarn.
-- **Excalidraw is a local patched tgz** (`excalidraw-excalidraw-v0.18.0-csp.14.tgz`).
+- **Excalidraw is a local patched tgz** (`excalidraw-excalidraw-v0.18.0-csp.15.tgz`).
   Never swap for the npm version — CSP/offline will break. See [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md).
 - **`packages/local/public/editor/` is a gitignored build artifact**, not
   committed. Run `pnpm page:build` after changing page code; never commit it.
@@ -54,7 +54,7 @@ detail, read the doc relevant to your task (links below).
 | `pnpm page:test` | Vitest suite. |
 | `pnpm local:build` | Build extension (Chrome + Firefox). |
 | `pnpm local:tar` / `local:zip` | Pack release archives. |
-| `pnpm sync:version` | Sync version across all packages.
+| `pnpm sync:version` | Sync version across all packages and desktop Tauri/Cargo metadata (`scripts/sync-version.mjs`; supports `--check`).
 | `pnpm bridge:build` | `go build` the Go bridge daemon into `bridge/bin/` (gitignored).
 | `pnpm bridge:test` | `go test ./...` for the Go daemon (ws codec, pidfile, server).
 | `pnpm skill:pack` | Cross-compile + refresh `skills/excali-local/bin/` (needs Go). |

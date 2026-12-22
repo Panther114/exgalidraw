@@ -37,8 +37,10 @@ Check which package you're in before importing.
 
 ## Storage (two IndexedDB databases)
 
-- **`excali` (v2):** stores `files`, `drawings`, `collections`
-  (`features/editor/utils/indexdb.ts`). The `drawings` store has indexes on
+- **`excali` (v5):** stores `files`, `drawings` (scene only), `drawing-files` (the
+  images of each drawing, written only when they change), `collections`, `settings`,
+  and the collaboration stores (`features/editor/utils/indexdb.ts`, mirrored by
+  `collab-core/src/cache.ts`). The `drawings` store has indexes on
   `updatedAt` and `collectionIds` (multiEntry). Changing the schema **must** bump
   `DB_VERSION` and add an `upgrade()` migration branch — existing users have data.
 - **`excali-fonts` (v1):** single `fontConfig` store keyed by `"font-config"`

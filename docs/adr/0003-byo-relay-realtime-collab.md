@@ -5,7 +5,7 @@ each team deploys their own relay (PartyKit reference implementation), members c
 one server address plus an org admission secret, and a collaboration session is an
 ephemeral overlay on top of local-first canvases. The official `@excalidraw/excalidraw`
 package explicitly supports host-implemented collaboration, and the patched tgz
-(`excalidraw-excalidraw-v0.18.0-csp.14.tgz`) exports everything v1 needs — verified:
+(`excalidraw-excalidraw-v0.18.0-csp.15.tgz`) exports everything v1 needs — verified:
 `reconcileElements`, `onPointerUpdate`, `updateScene({elements, appState, collaborators})`,
 `isCollaborating`, `CaptureUpdateAction.NEVER`.
 

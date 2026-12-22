@@ -33,7 +33,7 @@ packages/
     public/_locales/{en,zh_CN}/messages.json  # chrome.i18n strings
     public/editor/         # GENERATED (gitignored) — output of page:build
   page/
-    excalidraw-excalidraw-v0.18.0-csp.14.tgz   # local patched Excalidraw dep
+    excalidraw-excalidraw-v0.18.0-csp.15.tgz   # local patched Excalidraw dep
     vite.config.mts        # CSP globals, @ alias, Vitest config
     src/
       main.tsx             # single root: mounts <Editor/>, injects fonts
@@ -48,7 +48,8 @@ packages/
     bin/                   #   server (daemon), client (Leg-A CLI); bin/ gitignored
 skills/excali-local/        # agent-agnostic drawing skill (SKILL.md + references/) —
                            #   bundled daemon built at pack time; NOT a pnpm workspace
-scripts/                   # build/clean/tar/zip, sync-version.sh, skill-pack.ts,
+scripts/                   # build/clean/tar/zip, sync-version.mjs, build-extension-page.mjs,
+                           #   zip-dir.mjs, typecheck.mjs, skill-pack.ts,
                            #   check-skill-commands.ts
   agent-bridge/            # e2e drivers: driver / driver-canvas / driver-gallery /
                            #   driver-fonts / driver-skill (spawn the daemon lazily)
@@ -192,7 +193,7 @@ Three editor components under `features/editor/components/`:
 | `packages/local/entrypoints/excalidraw.content.ts` | `.excalidraw` detection + button injection. |
 | `packages/local/entrypoints/crop.ts` | Select-area screenshot logic. |
 | `packages/page/vite.config.mts` | CSP globals, `@` alias, Vitest config. |
-| `packages/page/src/features/editor/utils/indexdb.ts` | `excali` DB schema (v2) + gallery CRUD. |
+| `packages/page/src/features/editor/utils/indexdb.ts` | `excali` DB schema (v5) + gallery CRUD. |
 | `packages/page/src/features/editor/components/local-editor.tsx` | Main editor UI + save pipeline. |
 | `packages/page/src/features/gallery/store/gallery-atoms.ts` | Gallery Jotai state. |
 | `packages/shared/src/db.ts` + `index.ts` | Font-config storage + shared utils/types.
@@ -200,5 +201,5 @@ Three editor components under `features/editor/components/`:
 | `packages/bridge/` (`main.go` + `internal/`) | Go daemon: WS server + agent CLI, pidfile single-instance, displacement, daemon-local OS-font enumeration, cross-profile routing. |
 | `scripts/agent-bridge/` (5 drivers) | e2e vs the real daemon: `driver` (ping+displacement), `driver-canvas` (canvas/v1), `driver-gallery` (gallery/v1), `driver-fonts` (fonts/v1), `driver-skill` (source skill binary). |
 | `skills/excali-local/` | Agent-agnostic drawing skill (`SKILL.md` + `references/`); bundles the static multi-platform daemon binaries **committed under `bin/`** (source-is-the-artifact). Pack with `scripts/skill-pack.ts`. |
-| `scripts/{build,clean,tar,zip}.ts` + `sync-version.sh` + `skill-pack.ts` + `check-skill-commands.ts` | Build/pack/version tooling + skill binary refresh/archive + zero-drift command gate. |
+| `scripts/{build,clean,tar,zip}.ts` + `sync-version.mjs` + `build-extension-page.mjs` + `zip-dir.mjs` + `typecheck.mjs` + `skill-pack.ts` + `check-skill-commands.ts` | Build/pack/version tooling + skill binary refresh/archive + zero-drift command gate. |
 | `.github/workflows/release.yml` | Tag → test → build → pack → draft release. |

@@ -12,12 +12,12 @@
 | --- | --- |
 | `pnpm install` | Install workspace deps; triggers `wxt prepare` in the shell package. |
 | `pnpm page:dev` | Vite dev server for the editor webapp alone (port 3000). |
-| `pnpm page:build` | Build editor with `BUILD_FOR_EXTENSION=1`; outputs to `packages/local/public/editor/`. **Run after changing page code before testing the extension.** |
+| `pnpm page:build` | Build editor with `BUILD_FOR_EXTENSION=1` (set by `scripts/build-extension-page.mjs`); outputs to `packages/local/public/editor/`. **Run after changing page code before testing the extension.** |
 | `pnpm page:test` | Vitest suite. Run before considering page changes done. |
 | `pnpm local:build` | Build the extension for Chrome **and** Firefox (WXT). |
-| `pnpm local:tar` / `local:zip` | Pack `.output/` into release archives. |
+| `pnpm local:tar` / `local:zip` | Pack `.output/` into release archives (`zip` via `scripts/zip-dir.mjs`). |
 | `pnpm local:clean` | Remove `public/editor`, `.output`, archives. |
-| `pnpm sync:version` | Propagate root version to all `package.json`s.
+| `pnpm sync:version` | Propagate root version to all `package.json`s and desktop Tauri/Cargo metadata (`tauri.conf.json`, `Cargo.toml`, `Cargo.lock`). `node scripts/sync-version.mjs --check` reports drift without writing. |
 | `pnpm bridge:build` | `go build` the Go bridge daemon into `bridge/bin/` (gitignored).
 | `pnpm bridge:test` | `go test ./...` for the Go daemon. |
 | `pnpm skill:pack` | Cross-compile the daemon (4 static targets: darwin-arm64/amd64, linux-amd64, windows-amd64; CGO off, symbols stripped, reproducible via `-buildvcs=false`) + static-verify + refresh the committed `skills/excali-local/bin/` in place. |
@@ -29,7 +29,8 @@
 
 ## Build pipeline
 
-1. `page:build` runs Vite with `BUILD_FOR_EXTENSION=1`, emitting the editor into
+1. `page:build` runs Vite with `BUILD_FOR_EXTENSION=1` (set by
+   `scripts/build-extension-page.mjs`), emitting the editor into
    `packages/local/public/editor/` (base path `/editor/`).
 2. `local:build` runs WXT, which packages the shell + the embedded editor into
    `.output/chrome-mv3` and `.output/firefox-mv3`.
@@ -52,7 +53,7 @@ Excalidraw dep) are gitignored build artifacts — skip them when exploring.
 ## CSP constraints (critical)
 
 1. **Excalidraw is a local patched tgz**, not the npm release:
-   `@excalidraw/excalidraw: ./excalidraw-excalidraw-v0.18.0-csp.14.tgz`. The patch
+   `@excalidraw/excalidraw: ./excalidraw-excalidraw-v0.18.0-csp.15.tgz`. The patch
    disables CDN font/asset loading to satisfy the extension CSP / no-remote-code
    rules. **Never swap it for the npm version** — offline mode and CSP will break.
 2. **Vite injects CSP-compliance globals** (`page/vite.config.mts`):
@@ -72,8 +73,10 @@ Tag-driven, automated via `.github/workflows/release.yml`:
 2. `gh release create` publishes a **draft** GitHub release with `.zip` and `.tar.gz`
    artifacts attached.
 
-Version bumps: set the root `package.json` `version`, then `pnpm sync:version` to
-propagate to all three packages. Keep all three versions in sync.
+Version bumps: set the root `package.json` `version`, then `pnpm sync:version`
+(`scripts/sync-version.mjs`) to propagate to all workspace packages and the desktop
+Tauri/Cargo metadata (`tauri.conf.json`, `Cargo.toml`, `Cargo.lock`). Keep all
+versions in sync; `node scripts/sync-version.mjs --check` exits 1 on drift.
 
 The **excali-local skill** (`skills/excali-local/`) is a separate release artifact from the
 extension: pack it with `pnpm skill:pack` — binaries land in the committed
