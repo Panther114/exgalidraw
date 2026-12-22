@@ -171,12 +171,14 @@ class DevProcess {
     const child = spawn("pnpm", args, {
       cwd: REPO_ROOT,
       stdio: ["ignore", "pipe", "pipe"],
+      shell: process.platform === "win32",
     })
     dev.child = child
     const read = (chunk: Buffer | string) => {
       dev.out += String(chunk)
-      for (const line of dev.out.split("\n").slice(0, -1)) onLog(line)
-      dev.out = dev.out.split("\n").slice(-1)[0]
+      const lines = dev.out.split(/\r?\n/)
+      for (const line of lines.slice(0, -1)) onLog(line)
+      dev.out = lines.slice(-1)[0]
     }
     child.stdout?.on("data", read)
     child.stderr?.on("data", read)

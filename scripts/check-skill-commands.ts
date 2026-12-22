@@ -65,7 +65,7 @@ for (const m of doc.matchAll(METHOD_TOKEN)) documented.add(m[1]);
 // three gate sections is the list of methods documented under that gate.
 const sectionBodies = new Map<string, Set<string>>();
 let currentHeader = "";
-for (const line of doc.split("\n")) {
+for (const line of doc.split(/\r?\n/)) {
   const h = line.match(/^## (.+)$/);
   if (h) {
     currentHeader = h[1].trim();

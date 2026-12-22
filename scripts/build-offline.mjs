@@ -43,8 +43,13 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
     if (request.mode === "navigate") {
-      try { return await fetch(request, { cache: "no-cache" }); }
-      catch { return (await cache.match("index.html", { ignoreVary: true })) ?? Response.error(); }
+      const stored = await cache.match("index.html", { ignoreVary: true });
+      const online = fetch(request, { cache: "no-cache" });
+      if (!stored) return online;
+      // A weak connection must not hold up an app that is stored on the device.
+      const waited = new Promise((resolve) => setTimeout(resolve, 2500));
+      const answer = await Promise.race([online.catch(() => undefined), waited]);
+      return answer?.ok ? answer : stored;
     }
     return (await cache.match(request, { ignoreSearch: true, ignoreVary: true })) ?? fetch(request);
   })());

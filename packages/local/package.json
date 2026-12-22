@@ -9,13 +9,13 @@
     "build:chrome": "wxt build",
     "build:firefox": "wxt build -b firefox --mv3",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "zip:chrome": "cd .output/chrome-mv3 && zip -r ../excali-chrome.zip .",
-    "zip:firefox": "cd .output/firefox-mv3 && zip -r ../excali-firefox.zip .",
+    "zip:chrome": "node ../../scripts/zip-dir.mjs .output/chrome-mv3 .output/excali-chrome.zip",
+    "zip:firefox": "node ../../scripts/zip-dir.mjs .output/firefox-mv3 .output/excali-firefox.zip",
     "tar:chrome": "tar cvfz excali.chrome.tar.gz -C .output/chrome-mv3 .",
     "tar:firefox": "tar cvfz excali.firefox.tar.gz -C .output/firefox-mv3 .",
-    "clean:editor": "rm -rf public/editor",
-    "clean:output": "rm -rf .output",
-    "clean:archive": "rm -rf *.tar.gz",
+    "clean:editor": "node -e \"require('node:fs').rmSync('public/editor',{recursive:true,force:true})\"",
+    "clean:output": "node -e \"require('node:fs').rmSync('.output',{recursive:true,force:true})\"",
+    "clean:archive": "node -e \"const fs=require('node:fs');for(const f of fs.readdirSync('.'))if(f.endsWith('.tar.gz'))fs.rmSync(f,{force:true})\"",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
@@ -36,7 +36,7 @@
     "autoprefixer": "^10.5.4",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.2.0",
+    "vite": "~8.2.5",
     "web-ext": "^10.6.0",
     "wxt": "^0.21.3"
   }

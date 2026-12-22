@@ -155,7 +155,7 @@ try {
         continue;
       }
       const libs = otool.out
-        .split("\n")
+        .split(/\r?\n/)
         .slice(1)
         .map((l) => l.trim().split(" ")[0])
         .filter(Boolean);

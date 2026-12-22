@@ -144,7 +144,7 @@ function ensureHttpsCerts(): void {
 /** Parse the `.dev.vars` we just wrote (trivial key=value, no quotes) for explicit env passing. */
 function readDevVars(): Record<string, string | undefined> {
   const vars: Record<string, string | undefined> = {}
-  for (const line of readFileSync(DEV_VARS_PATH, "utf8").split("\n")) {
+  for (const line of readFileSync(DEV_VARS_PATH, "utf8").split(/\r?\n/)) {
     const eq = line.indexOf("=")
     if (eq > 0) vars[line.slice(0, eq)] = line.slice(eq + 1)
   }
@@ -159,6 +159,7 @@ function runWranglerDev(https: boolean): void {
   const child = spawn("pnpm", args, {
     cwd: REPO_ROOT,
     stdio: "inherit",
+    shell: process.platform === "win32",
     env: { ...process.env, ...readDevVars() },
   })
   child.on("exit", (code, signal) => {
