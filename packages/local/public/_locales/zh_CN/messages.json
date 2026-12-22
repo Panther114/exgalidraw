@@ -388,5 +388,38 @@
   },
   "CollabDescription": {
     "message": "配置团队实时协作中继与你的显示名称。"
+  },
+  "Loading": {
+    "message": "加载中"
+  },
+  "UnsupportedFontFormat": {
+    "message": "不支持的字体格式"
+  },
+  "FontFileTooLarge": {
+    "message": "字体文件过大"
+  },
+  "Remove": {
+    "message": "移除"
+  },
+  "Default": {
+    "message": "（默认）"
+  },
+  "System": {
+    "message": "系统"
+  },
+  "Custom": {
+    "message": "自定义"
+  },
+  "Unknown": {
+    "message": "未知"
+  },
+  "CollabConfigSk": {
+    "message": "组织密钥 (sk)"
+  },
+  "CollabConfigCk": {
+    "message": "组织内容密钥 (ck)"
+  },
+  "Close": {
+    "message": "关闭"
   }
 }

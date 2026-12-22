@@ -35,19 +35,28 @@ function App() {
     <section className="flex flex-col w-80 px-4 bg-white dark:bg-black">
       <div className="flex flex-row justify-between items-center border-b border-b-gray-300 dark:border-b-gray-800 w-full mb-2 p-2">
         <h4 className="font-medium text-2xl dark:text-white">Excali Local</h4>
-        <IconSettings
+        <button
+          type="button"
           title={t("OpenOptions")}
-          className="size-5 cursor-pointer"
+          aria-label={t("OpenOptions")}
+          className="cursor-pointer"
           onClick={openOptions}
-        />
+        >
+          <IconSettings className="size-5" />
+        </button>
       </div>
       {errorMessage && (
         <div className="flex flex-row items-center bg-red-500 text-white p-2 rounded">
           <p className="flex-1">{errorMessage}</p>
-          <IconXboxX
-            className="ml-1 size-4 cursor-pointer"
+          <button
+            type="button"
+            title={t("Close")}
+            aria-label={t("Close")}
+            className="ml-1 cursor-pointer"
             onClick={() => closeErrorMessage()}
-          />
+          >
+            <IconXboxX className="size-4" />
+          </button>
         </div>
       )}
       <div>
@@ -77,6 +86,7 @@ function App() {
         <IconHeader icon={IconTools} label={t("LocalEditor")} />
         <div className="my-4 gap-2 flex flex-col">
           <button
+            type="button"
             className="w-full bg-blue-600 text-white p-2 rounded-md font-medium shadow-sm hover:bg-blue-700 transition-colors dark:bg-blue-600 dark:hover:bg-blue-500"
             aria-keyshortcuts={commands["open-local-editor"]}
             onClick={() => openLocalEditor()}
@@ -84,6 +94,7 @@ function App() {
             {t("OpenEditor")}
           </button>
           <button
+            type="button"
             className="w-full bg-gray-100 text-gray-700 p-2 rounded-md hover:bg-gray-200 transition-colors dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
             aria-keyshortcuts={commands["open-quick-editor"]}
             onClick={() => openQuickEditor()}

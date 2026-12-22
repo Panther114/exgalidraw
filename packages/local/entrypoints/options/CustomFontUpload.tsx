@@ -20,6 +20,7 @@ export function CustomFontUpload({
   currentFamily,
 }: CustomFontUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const addedFontFaceRef = useRef<FontFace | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   const validateFile = useCallback((file: File): string | null => {
@@ -41,6 +42,9 @@ export function CustomFontUpload({
       const error = validateFile(file);
       if (error) {
         toast.error(error);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
         return;
       }
 
@@ -51,7 +55,16 @@ export function CustomFontUpload({
         const uint8Array = new Uint8Array(arrayBuffer);
         const fontFace = new FontFace(getFileNameWithoutExtension(file.name) ?? `TempFile-${Math.random().toString(16).slice(2,7)}`, uint8Array);
         await fontFace.load();
+        const previousFontFace = addedFontFaceRef.current;
         document.fonts.add(fontFace);
+        addedFontFaceRef.current = fontFace;
+        if (previousFontFace && previousFontFace !== fontFace) {
+          try {
+            document.fonts.delete(previousFontFace);
+          } catch {
+            // ignore — the previous face may already be gone
+          }
+        }
         const family = fontFace.family;
 
         onUpload({
@@ -81,6 +94,15 @@ export function CustomFontUpload({
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    const previousFontFace = addedFontFaceRef.current;
+    addedFontFaceRef.current = null;
+    if (previousFontFace) {
+      try {
+        document.fonts.delete(previousFontFace);
+      } catch {
+        // ignore — the face may already be gone
+      }
+    }
     onClear?.();
   }, [onClear]);
 
@@ -91,9 +113,11 @@ export function CustomFontUpload({
           {currentFamily}
         </span>
         <button
+          type="button"
           onClick={handleClear}
           className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded transition-colors"
           title={t("Remove")}
+          aria-label={t("Remove")}
         >
           <IconX className="w-4 h-4 text-gray-500 dark:text-gray-400" />
         </button>

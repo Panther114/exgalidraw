@@ -388,5 +388,38 @@
   },
   "CollabDescription": {
     "message": "Configure your team's realtime-collaboration relay and your display name."
+  },
+  "Loading": {
+    "message": "Loading"
+  },
+  "UnsupportedFontFormat": {
+    "message": "Unsupported font format"
+  },
+  "FontFileTooLarge": {
+    "message": "Font file is too large"
+  },
+  "Remove": {
+    "message": "Remove"
+  },
+  "Default": {
+    "message": "(Default)"
+  },
+  "System": {
+    "message": "System"
+  },
+  "Custom": {
+    "message": "Custom"
+  },
+  "Unknown": {
+    "message": "unknown"
+  },
+  "CollabConfigSk": {
+    "message": "Org secret key (sk)"
+  },
+  "CollabConfigCk": {
+    "message": "Org content key (ck)"
+  },
+  "Close": {
+    "message": "Close"
   }
 }

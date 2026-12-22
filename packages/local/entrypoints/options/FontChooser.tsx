@@ -24,25 +24,34 @@ const FontChooser = ({ className, onChoose }: FontChooserProps) => {
   const [selectedFont, setSelectedFont] = useState<FontData | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const showPermissionDeniedToast = () => {
+    toast(t("LocalFontPermissionDenied"), {
+      icon: <IconAlertTriangle className="text-yellow-500 size-4" />,
+      description: t("LocalFontPermissionDeniedContent"),
+      duration: 5000,
+      closeButton: true,
+      dismissible: true,
+      id: "local-font-permission-denied",
+    });
+  };
+
   const openDialog: MouseEventHandler<SVGSVGElement> = async (e) => {
     e.preventDefault();
     if (fontList.length === 0) {
-      const fonts = await window.queryLocalFonts();
-      const permitResult = await navigator.permissions.query({
-        name: "local-fonts" as any,
-      });
-      if (permitResult.state === "denied") {
-        toast(t("LocalFontPermissionDenied"), {
-          icon: <IconAlertTriangle className="text-yellow-500 size-4" />,
-          description: t("LocalFontPermissionDeniedContent"),
-          duration: 5000,
-          closeButton: true,
-          dismissible: true,
-          id: "local-font-permission-denied",
+      try {
+        const fonts = await window.queryLocalFonts();
+        const permitResult = await navigator.permissions.query({
+          name: "local-fonts" as any,
         });
+        if (permitResult.state === "denied") {
+          showPermissionDeniedToast();
+          return;
+        }
+        setFontList(fonts);
+      } catch {
+        showPermissionDeniedToast();
         return;
       }
-      setFontList(fonts);
     }
     dialogRef.current?.showModal();
   };
@@ -80,7 +89,12 @@ const FontChooser = ({ className, onChoose }: FontChooserProps) => {
       <dialog ref={dialogRef} className="w-[800px] m-auto cursor-auto bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg border border-gray-200 dark:border-gray-700">
         <div className="flex justify-between items-center p-4 border-b border-gray-200 dark:border-gray-700">
           <h2 className="text-lg font-semibold">{t("ChooseAFont")}</h2>
-          <button onClick={closeDialog} className="text-lg font-bold cursor-pointer text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200">
+          <button
+            type="button"
+            aria-label={t("Cancel")}
+            onClick={closeDialog}
+            className="text-lg font-bold cursor-pointer text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+          >
             &times;
           </button>
         </div>
@@ -95,28 +109,34 @@ const FontChooser = ({ className, onChoose }: FontChooserProps) => {
           />
           <ul className="font-list overflow-y-auto h-64">
             {filteredFonts.map((font) => (
-              <li
-                key={font.postscriptName}
-                onClick={() => setSelectedFont(font)}
-                style={{ contentVisibility: "auto" }}
-                className={`cursor-pointer p-2 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200 ${
-                  selectedFont?.postscriptName === font.postscriptName &&
-                  "bg-gray-300 dark:bg-gray-600"
-                }`}
-              >
-                {font.family} - {font.style}
+              <li key={font.postscriptName} style={{ contentVisibility: "auto" }}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedFont(font)}
+                  aria-pressed={
+                    selectedFont?.postscriptName === font.postscriptName
+                  }
+                  className={`w-full cursor-pointer p-2 text-left hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200 ${
+                    selectedFont?.postscriptName === font.postscriptName &&
+                    "bg-gray-300 dark:bg-gray-600"
+                  }`}
+                >
+                  {font.family} - {font.style}
+                </button>
               </li>
             ))}
           </ul>
         </div>
         <div className="flex justify-end p-4 border-t border-gray-200 dark:border-gray-700">
           <button
+            type="button"
             onClick={closeDialog}
             className="px-4 py-2 mr-2 border border-gray-300 dark:border-gray-600 rounded cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white transition-colors duration-200"
           >
             {t("Cancel")}
           </button>
           <button
+            type="button"
             onClick={handleSave}
             className="px-4 py-2 bg-blue-500 hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-700 text-white rounded cursor-pointer transition-colors duration-200"
           >

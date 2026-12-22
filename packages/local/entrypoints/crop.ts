@@ -141,28 +141,36 @@ function moveSelection(event: MouseEvent) {
 function endSelection(event: MouseEvent) {
   endX = event.clientX;
   endY = event.clientY;
-  document.removeEventListener("mousemove", moveSelection, { capture: true } as any);
-  document.removeEventListener("mouseup", endSelection, { capture: true } as any);
-  document.removeEventListener("mousedown", startSelection, { capture: true } as any);
+  cleanListeners();
   try { cleanOverlay && cleanOverlay(); } catch {}
   
   // 获取设备像素比
   const devicePixelRatio = window.devicePixelRatio || 1;
   
   // 使用视口坐标（因为captureVisibleTab只截取可视区域）
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const clamp = (value: number, min: number, max: number) =>
+    Math.min(Math.max(value, min), Math.max(min, max));
+  const left = clamp(Math.min(startX, endX), 0, viewportWidth);
+  const top = clamp(Math.min(startY, endY), 0, viewportHeight);
+  const right = clamp(Math.max(startX, endX), 0, viewportWidth);
+  const bottom = clamp(Math.max(startY, endY), 0, viewportHeight);
   let area = {
-    x: Math.min(startX, endX),
-    y: Math.min(startY, endY),
-    width: Math.abs(endX - startX),
-    height: Math.abs(endY - startY),
+    x: left,
+    y: top,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
   };
 
   if (area.width < 10 || area.height < 10) {
+    const fallbackWidth = Math.min(100, viewportWidth);
+    const fallbackHeight = Math.min(100, viewportHeight);
     area = {
-      x: event.clientX - 50,
-      y: event.clientY - 50,
-      width: 100,
-      height: 100,
+      x: clamp(event.clientX - fallbackWidth / 2, 0, viewportWidth - fallbackWidth),
+      y: clamp(event.clientY - fallbackHeight / 2, 0, viewportHeight - fallbackHeight),
+      width: fallbackWidth,
+      height: fallbackHeight,
     };
   }
   

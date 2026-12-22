@@ -21,7 +21,45 @@ const openLocalEditor = () => {
   browser.tabs.create({ url: "editor/index.html?type=local" });
 };
 
-let ready: WithResolvers<void>;
+type PendingReady = WithResolvers<void>;
+const pendingReadyByTab = new Map<number, PendingReady>();
+let failureBadgeTimer: ReturnType<typeof setTimeout> | undefined;
+
+const somethingWentWrong = () =>
+  browser.i18n.getMessage("SomethingWentWrong") || "Something went wrong.";
+
+const errorMessage = (error: unknown) =>
+  error instanceof Error && error.message
+    ? error.message
+    : somethingWentWrong();
+
+const showFailureBadge = (title: string) => {
+  try {
+    void Promise.resolve(
+      browser.action.setBadgeBackgroundColor({ color: "#DC2626" }),
+    ).catch(() => {});
+    void Promise.resolve(browser.action.setBadgeText({ text: "!" })).catch(
+      () => {},
+    );
+    void Promise.resolve(browser.action.setTitle({ title })).catch(() => {});
+  } catch {
+    // badge API unavailable
+  }
+  if (failureBadgeTimer !== undefined) clearTimeout(failureBadgeTimer);
+  failureBadgeTimer = setTimeout(() => {
+    failureBadgeTimer = undefined;
+    try {
+      void Promise.resolve(browser.action.setBadgeText({ text: "" })).catch(
+        () => {},
+      );
+      void Promise.resolve(
+        browser.action.setTitle({ title: "Excali" }),
+      ).catch(() => {});
+    } catch {
+      // badge API unavailable
+    }
+  }, 4000);
+};
 
 type Area = {
   x: number;
@@ -30,30 +68,71 @@ type Area = {
   height: number;
 };
 
-const openEditorWithImageUrl = (imageUrl: string, area?: Area) => {
-  openQuickEditor().then((tab) => {
-    ready = PromiseWithResolver();
-    ready.promise.then(() => {
-      browser.tabs.sendMessage(tab.id!, {
-        type: "UPDATE_CANVAS_WITH_SCREENSHOT",
-        dataUrl: imageUrl,
-        area,
-      });
+const registerPendingReady = (tabId: number): PendingReady => {
+  const ready = PromiseWithResolver<void>();
+  pendingReadyByTab.set(tabId, ready);
+  return ready;
+};
+
+const openQuickEditorWithReady = async (): Promise<{
+  tabId: number;
+  ready: PendingReady;
+}> => {
+  // Create the tab blank, register its pending READY, then navigate: the page
+  // cannot send READY before its tab id is in the map.
+  const tab = await browser.tabs.create({ url: "about:blank" });
+  const tabId = tab.id;
+  if (tabId == null) throw new Error(somethingWentWrong());
+  const ready = registerPendingReady(tabId);
+  try {
+    await browser.tabs.update(tabId, {
+      url: browser.runtime.getURL("editor/index.html?type=quick" as any),
     });
-  });
+  } catch (error) {
+    pendingReadyByTab.delete(tabId);
+    throw error;
+  }
+  return { tabId, ready };
+};
+
+const openEditorWithImageUrl = (imageUrl: string, area?: Area) => {
+  openQuickEditorWithReady()
+    .then(({ tabId, ready }) => {
+      void ready.promise.then(() =>
+        browser.tabs
+          .sendMessage(tabId, {
+            type: "UPDATE_CANVAS_WITH_SCREENSHOT",
+            dataUrl: imageUrl,
+            area,
+          })
+          .catch((error) => {
+            showFailureBadge(errorMessage(error));
+          }),
+      );
+    })
+    .catch((error) => {
+      showFailureBadge(errorMessage(error));
+    });
 };
 
 const openQuickEditorWithJSON = (message: any) => {
   const { json } = message;
-  openQuickEditor().then((tab) => {
-    ready = PromiseWithResolver();
-    ready.promise.then(() => {
-      browser.tabs.sendMessage(tab.id!, {
-        type: "UPDATE_CANVAS_WITH_JSON",
-        json,
-      });
+  openQuickEditorWithReady()
+    .then(({ tabId, ready }) => {
+      void ready.promise.then(() =>
+        browser.tabs
+          .sendMessage(tabId, {
+            type: "UPDATE_CANVAS_WITH_JSON",
+            json,
+          })
+          .catch((error) => {
+            showFailureBadge(errorMessage(error));
+          }),
+      );
+    })
+    .catch((error) => {
+      showFailureBadge(errorMessage(error));
     });
-  });
 };
 
 const openQuickEditor = () => {
@@ -61,16 +140,34 @@ const openQuickEditor = () => {
 };
 
 const captureVisibleTab = () => {
-  browser.tabs.captureVisibleTab((dataUrl) => {
-    openEditorWithImageUrl(dataUrl);
-  });
+  try {
+    browser.tabs.captureVisibleTab((dataUrl) => {
+      const lastError = browser.runtime.lastError;
+      if (lastError || !dataUrl) {
+        showFailureBadge(lastError?.message || somethingWentWrong());
+        return;
+      }
+      openEditorWithImageUrl(dataUrl);
+    });
+  } catch (error) {
+    showFailureBadge(errorMessage(error));
+  }
 };
 
 const captureSelectArea = (message: any) => {
   const { area } = message;
   browser.tabs
     .captureVisibleTab()
-    .then((dataUrl) => openEditorWithImageUrl(dataUrl, area));
+    .then((dataUrl) => {
+      if (!dataUrl) {
+        showFailureBadge(somethingWentWrong());
+        return;
+      }
+      openEditorWithImageUrl(dataUrl, area);
+    })
+    .catch((error) => {
+      showFailureBadge(errorMessage(error));
+    });
 };
 
 function runAreaCaptureScript(tabId: number) {
@@ -79,10 +176,15 @@ function runAreaCaptureScript(tabId: number) {
   // i.e. slash-prefixed public paths; `"crop.js"` is a TS error (TS2820). It is also
   // runtime-safe: Chrome trims leading slashes, Firefox resolves against the extension
   // root. crop.ts (unlisted entrypoint) builds to /crop.js at the output root.
-  return browser.scripting.executeScript({
-    target: { tabId },
-    files: ["/crop.js"],
-  });
+  return browser.scripting
+    .executeScript({
+      target: { tabId },
+      files: ["/crop.js"],
+    })
+    .catch((error) => {
+      showFailureBadge(errorMessage(error));
+      throw error;
+    });
 }
 
 // =============================================================================
@@ -323,6 +425,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 // Tab close → teardown that tab's activation.
 browser.tabs.onRemoved.addListener((tabId) => {
   editorTabs.delete(tabId);
+  pendingReadyByTab.delete(tabId);
   if (activeTabId === tabId) {
     activeTabId = null;
     broadcastState();
@@ -331,62 +434,84 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 // =============================================================================
 
-browser.runtime.onMessage.addListener((message, _, sendMessage) => {
-  if (
-    typeof message?.type === "string" &&
-    message.type.startsWith("AGENT_BRIDGE_")
-  ) {
-    return; // handled by the agent-bridge listener above
+const HANDLED_MESSAGE_TYPES = new Set([
+  "OPEN_LOCAL_EDITOR",
+  "OPEN_QUICK_EDITOR",
+  "CAPTURE_VISIBLE_TAB",
+  "CAPTURE_SELECT_AREA",
+  "CAPTURE_SELECT_AREA_END",
+  "OPEN_QUICK_EDITOR_WITH_JSON",
+  "READY",
+]);
+
+browser.runtime.onMessage.addListener((message, sender, sendMessage) => {
+  if (typeof message?.type !== "string") return false;
+  if (message.type.startsWith("AGENT_BRIDGE_")) {
+    return false; // handled by the agent-bridge listener above
   }
-  browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-    const activeTab = tabs[0];
-    const activeTabId = activeTab?.id;
-    switch (message.type) {
-      case "OPEN_LOCAL_EDITOR":
-        openLocalEditor();
-        sendMessage(true);
-        return;
-      case "OPEN_QUICK_EDITOR":
-        openQuickEditor();
-        sendMessage(true);
-        return;
-      case "CAPTURE_VISIBLE_TAB":
-        captureVisibleTab();
-        sendMessage(true);
-        return;
-      case "CAPTURE_SELECT_AREA":
-        if (activeTabId == null) {
-          sendMessage({
-            type: "CAPTURE_SELECT_AREA_ERROR",
-            error: "No active tab",
-          });
+  if (!HANDLED_MESSAGE_TYPES.has(message.type)) return false;
+  browser.tabs
+    .query({ active: true, currentWindow: true })
+    .then((tabs) => {
+      const activeTab = tabs[0];
+      const activeTabId = activeTab?.id;
+      switch (message.type) {
+        case "OPEN_LOCAL_EDITOR":
+          openLocalEditor();
+          sendMessage(true);
           return;
-        }
-        runAreaCaptureScript(activeTabId)
-          .then(() => {
-            sendMessage(true);
-          })
-          .catch((e) => {
+        case "OPEN_QUICK_EDITOR":
+          openQuickEditor();
+          sendMessage(true);
+          return;
+        case "CAPTURE_VISIBLE_TAB":
+          captureVisibleTab();
+          sendMessage(true);
+          return;
+        case "CAPTURE_SELECT_AREA":
+          if (activeTabId == null) {
             sendMessage({
               type: "CAPTURE_SELECT_AREA_ERROR",
-              error: e.message,
+              error: "No active tab",
             });
-          });
-        return;
-      case "CAPTURE_SELECT_AREA_END":
-        captureSelectArea(message);
-        sendMessage(true);
-        return;
-      case "OPEN_QUICK_EDITOR_WITH_JSON":
-        openQuickEditorWithJSON(message);
-        sendMessage(true);
-        return;
-      case "READY":
-        ready?.resolve();
-        sendMessage(true);
-        return;
-    }
-  });
+            return;
+          }
+          runAreaCaptureScript(activeTabId)
+            .then(() => {
+              sendMessage(true);
+            })
+            .catch((e) => {
+              sendMessage({
+                type: "CAPTURE_SELECT_AREA_ERROR",
+                error: e instanceof Error ? e.message : String(e),
+              });
+            });
+          return;
+        case "CAPTURE_SELECT_AREA_END":
+          captureSelectArea(message);
+          sendMessage(true);
+          return;
+        case "OPEN_QUICK_EDITOR_WITH_JSON":
+          openQuickEditorWithJSON(message);
+          sendMessage(true);
+          return;
+        case "READY": {
+          const tabId = sender.tab?.id;
+          if (tabId != null) {
+            const pending = pendingReadyByTab.get(tabId);
+            if (pending) {
+              pendingReadyByTab.delete(tabId);
+              pending.resolve();
+            }
+          }
+          sendMessage(true);
+          return;
+        }
+      }
+    })
+    .catch(() => {
+      sendMessage(false);
+    });
   return true;
 });
 
@@ -405,9 +530,10 @@ export default defineBackground(() => {
           .then((tabs) => {
             const activeTabId = tabs[0]?.id;
             if (activeTabId != null) {
-              runAreaCaptureScript(activeTabId);
+              return runAreaCaptureScript(activeTabId).catch(() => {});
             }
-          });
+          })
+          .catch(() => {});
         return;
       case "open-local-editor":
         openLocalEditor();

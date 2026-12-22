@@ -84,7 +84,7 @@ export function FontSlot({
         <span className="font-medium text-neutral-950">{label}</span>
         <p className="text-xs text-neutral-500 truncate mt-0.5" title={fontFamily}>
           {fontFamily}
-          {value == null && "(Default)"}
+          {value == null && t("Default")}
         </p>
       </div>
       <div className="flex rounded-lg bg-neutral-100 p-0.5 flex-shrink-0">
@@ -98,7 +98,7 @@ export function FontSlot({
           )}
           onClick={() => setMode("system")}
         >
-          System
+          {t("System")}
         </button>
         <button
           type="button"
@@ -110,7 +110,7 @@ export function FontSlot({
           )}
           onClick={() => setMode("custom")}
         >
-          Custom
+          {t("Custom")}
         </button>
       </div>
       <div className="flex-1 min-w-10">

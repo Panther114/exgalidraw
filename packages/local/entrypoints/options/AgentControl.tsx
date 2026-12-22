@@ -61,6 +61,7 @@ const AgentControl = () => {
   // is confirmed gone. The pill itself only shows while health.ok (daemon up).
   const stoppingRef = useRef(false);
   const stopGenRef = useRef(0);
+  const storageQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [showStopModal, setShowStopModal] = useState(false);
   const [stopping, setStopping] = useState(false);
 
@@ -89,19 +90,35 @@ const AgentControl = () => {
     return () => clearInterval(id);
   }, [refreshDaemon]);
 
+  useEffect(() => {
+    if (!showStopModal) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowStopModal(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showStopModal]);
+
   const writeStorage = useCallback((patch: Partial<AgentBridgeStorage>) => {
-    browser.storage.local
-      .get(AGENT_BRIDGE_STORAGE_KEY)
-      .then((result) => {
+    const run = async () => {
+      try {
+        const result = await browser.storage.local.get(AGENT_BRIDGE_STORAGE_KEY);
         const stored = result[AGENT_BRIDGE_STORAGE_KEY] as
           | AgentBridgeStorage
           | undefined;
         const current = stored ?? AGENT_BRIDGE_DEFAULT_STORAGE;
-        return browser.storage.local.set({
+        await browser.storage.local.set({
           [AGENT_BRIDGE_STORAGE_KEY]: { ...current, ...patch },
         });
-      })
-      .catch(() => {});
+      } catch {
+        // ignore storage write failures (matches previous behavior)
+      }
+    };
+    const next = storageQueueRef.current.then(run, run);
+    storageQueueRef.current = next;
+    return next;
   }, []);
 
   useEffect(() => {
@@ -176,7 +193,7 @@ const AgentControl = () => {
         setHealth({ ok: false, port: null });
         toast(t("AgentStopDaemonToast"), { duration: 4000 });
       } else {
-        toast(t("AgentStopDaemonFailed", reason ?? "unknown"), {
+        toast(t("AgentStopDaemonFailed", reason ?? t("Unknown")), {
           duration: 4000,
         });
       }
