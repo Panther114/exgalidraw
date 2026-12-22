@@ -778,6 +778,23 @@ describe("use-collab-session — seed + saveToGallery", () => {
     expect(await loadSession(SHARE_ID)).toBeUndefined();
     unmount();
   });
+
+  test("leave() cancels a pending debounced persist so the cleared cache is not rewritten", async () => {
+    const api = makeApi();
+    const { result, unmount } = await dialAndWelcome(api);
+    const el = { id: "el-1", type: "rectangle", version: 1, versionNonce: 1 };
+    await act(async () => {
+      result.current.onLocalChange([el] as never, {} as never, {});
+    });
+    await act(async () => {
+      result.current.leave();
+    });
+    // wait past the 100ms debounce window: the cancelled/guarded write must
+    // not resurrect the session cache after clearSession
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await loadSession(SHARE_ID)).toBeUndefined();
+    unmount();
+  });
 });
 
 describe("use-collab-session — 056 Q6 admission freeze + live gate", () => {

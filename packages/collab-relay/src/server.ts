@@ -462,6 +462,12 @@ export interface ServerHandlers {
  */
 export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers {
   const pending = new Map<string, PendingConnection>()
+  /** conns already refused/settled before welcome — a late frame must not be
+   *  mistaken for a hibernation ghost and re-closed with a different code. */
+  const settled = new Set<string>()
+  const markSettled = (connId: string): void => {
+    settled.add(connId)
+  }
 
   const refuse = (conn: Connection, code: ErrorCode, reason: string, fatal = true): void => {
     const closeCode = fatal ? CLOSE_CODES[code] : undefined
@@ -475,13 +481,16 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
       // RELAY_LOG_DEBUG="1" surfaces diagnostic debug logs (ghost-connection).
       const env = relayEnv(room)
       configureRelayLog({ debug: env.RELAY_LOG_DEBUG === "1" })
+      settled.delete(conn.id)
       const shareId = deriveShareId(conn.uri ?? "")
       if (shareId === null) {
+        markSettled(conn.id)
         refuse(conn, "ADMISSION_INVALID", "connection URL does not carry a /room/<shareId> path")
         return
       }
       const timer = setTimeout(() => {
         pending.delete(conn.id)
+        markSettled(conn.id)
         try {
           conn.close(1008, "hello timeout")
         } catch {
@@ -493,14 +502,31 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
 
     async onMessage(message, conn, room) {
       const rec = pending.get(conn.id)
-      if (rec === undefined) return // unknown connection
+      if (rec === undefined) {
+        if (settled.has(conn.id)) return // already refused/settled before welcome
+        // Unknown connection — e.g. a WebSocket that survived DO hibernation
+        // while the in-memory pending map was rebuilt empty. Close non-fatally
+        // (1000) so the client redials and re-hellos to re-establish roster
+        // membership; also ignore any further late frames on this conn.
+        markSettled(conn.id)
+        log.warn("closing unknown connection (lost session state)", { connId: conn.id })
+        try {
+          conn.close(1000, "session lost — resync please")
+        } catch {
+          /* already closed */
+        }
+        return
+      }
 
       // task 041 guard seam: size + rate on EVERY string frame, pre- and post-welcome
       if (typeof message === "string") {
         const guard = hooks.frameGuard?.(conn, message)
         if (guard !== undefined && !guard.ok) {
           refuse(conn, guard.code, guard.reason, guard.fatal)
-          if (guard.fatal) pending.delete(conn.id)
+          if (guard.fatal) {
+            pending.delete(conn.id)
+            markSettled(conn.id)
+          }
           return
         }
       }
@@ -533,6 +559,7 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
       if (typeof message !== "string") {
         refuse(conn, "PROTOCOL_VERSION", "binary frames are not part of protocol v1")
         pending.delete(conn.id)
+        markSettled(conn.id)
         return
       }
 
@@ -540,6 +567,7 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
       if (!parsed.ok) {
         refuse(conn, parsed.code, parsed.reason)
         pending.delete(conn.id)
+        markSettled(conn.id)
         return
       }
 
@@ -549,6 +577,7 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
       // awake — the opposite of "cheap").
       if (parsed.kind === "probe") {
         pending.delete(conn.id)
+        markSettled(conn.id)
         if (hooks.onProbe !== undefined) {
           await hooks.onProbe(conn, room)
         } else {
@@ -572,6 +601,7 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
       if (!result.ok) {
         refuse(conn, result.code, result.reason)
         pending.delete(conn.id)
+        markSettled(conn.id)
         return
       }
 
@@ -605,6 +635,7 @@ export function createRelayServer(hooks: RelayServerHooks = {}): ServerHandlers 
         clearTimeout(rec.timer)
         pending.delete(conn.id)
       }
+      settled.delete(conn.id)
       // peer{leave} broadcast lands with task 038/041's roster machinery.
       hooks.onClose?.(conn)
     },

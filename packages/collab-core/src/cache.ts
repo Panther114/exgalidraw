@@ -17,23 +17,40 @@
  *   scene for the client-side three-way merge on re-entry / recovery.
  */
 
-import { openDB } from "idb"
+import { openDB, type IDBPDatabase } from "idb"
 
 /** Mirrors packages/page/src/features/editor/utils/indexdb.ts (owner). */
 const DB_NAME = "excali"
-const DB_VERSION = 4
+const DB_VERSION = 5
 const ROOMS_STORE = "rooms"
 const COLLAB_SESSION_STORE = "collab-session"
 /**
- * Open the `excali` DB at v4. The upgrade mirrors the owner's full additive
+ * Open the `excali` DB at v5. The upgrade mirrors the owner's full additive
  * chain (v1 files / v2 drawings+collections / v3 rooms+collab-session / v4
- * rooms labelKind backfill) so a fresh database is complete no matter which
+ * rooms labelKind backfill / v5 drawing-files + settings) so a fresh database is complete no matter which
  * module opens it first. All creation is `contains()`-guarded and additive —
  * existing data is untouched. The v4 data migration (ADR 0004) is async but
  * keeps the versionchange transaction alive via its cursor request chain.
  */
-async function openCacheDB() {
+let connection: Promise<IDBPDatabase> | undefined
+
+function openCacheDB(): Promise<IDBPDatabase> {
+  if (!connection) {
+    const opening = connect()
+    connection = opening
+    opening.catch(() => { if (connection === opening) connection = undefined })
+  }
+  return connection
+}
+
+function connect(): Promise<IDBPDatabase> {
   return openDB(DB_NAME, DB_VERSION, {
+    // Never hold up another window that needs to upgrade the database.
+    blocking: (_current, _next, event) => {
+      connection = undefined
+      ;(event.target as IDBDatabase).close()
+    },
+    terminated: () => { connection = undefined },
     async upgrade(db, oldVersion, _newVersion, tx) {
       if (!db.objectStoreNames.contains("files")) {
         db.createObjectStore("files", { keyPath: "id" })
@@ -71,6 +88,19 @@ async function openCacheDB() {
           if (value.labelKind === undefined) {
             await cursor.update({ ...value, labelKind: "auto" })
           }
+          cursor = await cursor.continue()
+        }
+      }
+
+      // v5: images move from the scene records to their own store.
+      if (!db.objectStoreNames.contains("settings")) db.createObjectStore("settings")
+      if (!db.objectStoreNames.contains("drawing-files")) {
+        const filesStore = db.createObjectStore("drawing-files", { keyPath: "id" })
+        let cursor = await tx.objectStore("drawings").openCursor()
+        while (cursor !== null) {
+          const { files, ...scene } = cursor.value as { id: string; files?: string }
+          await filesStore.put({ id: scene.id, files: files ?? "{}" })
+          await cursor.update(scene)
           cursor = await cursor.continue()
         }
       }

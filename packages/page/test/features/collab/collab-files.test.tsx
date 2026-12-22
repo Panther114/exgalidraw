@@ -173,8 +173,8 @@ const sceneMessage = (elements: unknown[], seq = 1): string =>
 const fileHeaderMessage = (fileId: string, mimeType: string): string =>
   JSON.stringify({ v: 1, t: "file", p: { fileId, mimeType } });
 
-const fileDataMessage = (p: unknown): string =>
-  JSON.stringify({ v: 1, t: "file-data", p });
+const fileDataMessage = (p: unknown, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ v: 1, t: "file-data", p, ...extra });
 
 const notFoundMessage = (): string =>
   JSON.stringify({ v: 1, t: "error", p: { code: "FILE_NOT_FOUND", fatal: false } });
@@ -346,7 +346,7 @@ describe("collab file sync — local upload", () => {
     unmount();
   });
 
-  test("private room: file-data p is a SignedFrame (c/iv/sig/signer), not the plaintext string", async () => {
+  test("private room: file-data uses the relay envelope shape (p:{c,iv}, sig, signer)", async () => {
     const api = makeApi();
     const { result, unmount, ws } = await dialAndWelcome(api, ROOM_PRIVATE);
 
@@ -360,13 +360,14 @@ describe("collab file sync — local upload", () => {
     const putIdx = ws.sent.findIndex((s) => isEnvelope(s, "file-put"));
     const data = envelopeOf(ws.sent[putIdx + 1]);
     expect(data.t).toBe("file-data");
-    // 052: team vs private — team p is a string, private p is an object
+    // 058 §2.2 relay envelope shape: p is only {c,iv}; sig/signer at top level
     expect(typeof data.p).toBe("object");
     const frame = data.p as Record<string, unknown>;
+    expect(Object.keys(frame).sort()).toEqual(["c", "iv"]);
     expect(typeof frame.c).toBe("string");
     expect(typeof frame.iv).toBe("string");
-    expect(typeof frame.sig).toBe("string");
-    expect(frame.signer).toMatchObject({
+    expect(typeof data.sig).toBe("string");
+    expect(data.signer).toMatchObject({
       profileId: IDENTITY.profileId,
       key: expect.any(String),
     });
@@ -470,14 +471,19 @@ describe("collab file sync — on-demand hydration", () => {
     });
     await waitFor(() => expect(sentOfType(ws, "file-get")).toHaveLength(1));
 
-    // the relay answers with the same SignedFrame shape the upload sent:
-    // encryptFile with the 050 content key + the member signer
+    // the relay serves the stored envelope verbatim in the 058 §2.2 shape:
+    // p:{c,iv} with envelope-level sig/signer
     const key = await deriveContentKey({ baseSecret: ROOM_PRIVATE.roomSecret!, shareId: SHARE_ID });
     const signer = await buildMemberSigner(IDENTITY);
     const frame = await encryptFile(PNG_DATA_URL, key, SHARE_ID, fileId, signer);
     await act(async () => {
       ws.message(fileHeaderMessage(fileId, "image/png"));
-      ws.message(fileDataMessage(frame));
+      ws.message(
+        fileDataMessage(
+          { c: frame.c, iv: frame.iv },
+          { sig: frame.sig, signer: frame.signer },
+        ),
+      );
     });
     await waitFor(() =>
       expect(api.addFiles).toHaveBeenCalledWith([

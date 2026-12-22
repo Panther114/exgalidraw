@@ -80,7 +80,7 @@ describe("session cache (collab-session store)", () => {
     expect(session?.base?.elements).toEqual([{ type: "rectangle", id: "rect-v1" }])
 
     // the put replaced the record — no duplicates in the store
-    const db = await openDB("excali", 4)
+    const db = await openDB("excali", 5)
     const all = await db.getAll("collab-session")
     expect(all.filter((s) => s.roomId === "share-ov")).toHaveLength(1)
   })

@@ -13,10 +13,10 @@ import { bytesToB64url } from "collab-core";
 import type { CollabIdentity } from "@/features/collab/use-collab-session";
 
 async function openExcaliDB() {
-  // v4 matches the owner chain (packages/page/src/features/editor/utils/
+  // v5 matches the owner chain (packages/page/src/features/editor/utils/
   // indexdb.ts / collab-core cache.ts) — opening at a lower version would
-  // throw VersionError once the app has created the DB at v4.
-  return openDB("excali", 4, {
+  // throw VersionError once the app has created the DB at v5.
+  return openDB("excali", 5, {
     upgrade(db) {
       if (!db.objectStoreNames.contains("files")) {
         db.createObjectStore("files", { keyPath: "id" });
@@ -37,6 +37,8 @@ async function openExcaliDB() {
       if (!db.objectStoreNames.contains("collab-session")) {
         db.createObjectStore("collab-session", { keyPath: "roomId" });
       }
+      if (!db.objectStoreNames.contains("settings")) db.createObjectStore("settings");
+      if (!db.objectStoreNames.contains("drawing-files")) db.createObjectStore("drawing-files", { keyPath: "id" });
     },
   });
 }

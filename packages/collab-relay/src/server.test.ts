@@ -398,6 +398,80 @@ describe("createRelayServer connection flow", () => {
     expect(conn.close).not.toHaveBeenCalled()
   })
 
+  it("unknown connection after a hibernation-style pending loss → non-fatal close(1000, session lost)", async () => {
+    const kp = await makeKeypair()
+    const hello = await signHello(baseHello(), kp.privateKey)
+    const room = fakeRoom(pubkeysEnv("acme", [kp.publicKeyB64url]))
+    const conn = fakeConn("ghost-conn-1", WS_URI)
+
+    // first DO instance admits + welcomes, then loses in-memory state
+    const before = createRelayServer()
+    before.onConnect?.(conn as unknown as Connection, room, FAKE_CTX)
+    await before.onMessage?.(
+      JSON.stringify({ v: 1, t: "hello", p: hello }),
+      conn as unknown as Connection,
+      room,
+    )
+    expect(conn.close).not.toHaveBeenCalled()
+
+    // fresh instance after wake: pending is empty; a post-welcome frame closes
+    // the ghost with the non-fatal code so the client redials and re-hellos
+    const after = createRelayServer()
+    await after.onMessage?.(
+      JSON.stringify({ v: 1, t: "scene", p: {} }),
+      conn as unknown as Connection,
+      room,
+    )
+    expect(conn.close).toHaveBeenCalledWith(1000, "session lost — resync please")
+  })
+
+  it("a connection refused before welcome is not ghost-closed with 1000 on a later frame", async () => {
+    const server = createRelayServer()
+    const conn = fakeConn("conn-refused", WS_URI)
+    const room = fakeRoom(pubkeysEnv("acme", []))
+
+    server.onConnect?.(conn as unknown as Connection, room, FAKE_CTX)
+    // non-hello first message → fatal 1008 refusal (pending deleted)
+    await server.onMessage?.(
+      JSON.stringify({ v: 1, t: "scene", p: {} }),
+      conn as unknown as Connection,
+      room,
+    )
+    await server.onMessage?.(
+      JSON.stringify({ v: 1, t: "scene", p: {} }),
+      conn as unknown as Connection,
+      room,
+    )
+    expect(conn.close).toHaveBeenCalledTimes(1)
+    expect(conn.close).toHaveBeenCalledWith(1008, "ADMISSION_INVALID")
+  })
+
+  it("onClose clears the pending entry and invokes hooks.onClose once", async () => {
+    const kp = await makeKeypair()
+    const hello = await signHello(baseHello(), kp.privateKey)
+    const onClose = vi.fn()
+    const server = createRelayServer({ onClose })
+    const conn = fakeConn("conn-close", WS_URI)
+    const room = fakeRoom(pubkeysEnv("acme", [kp.publicKeyB64url]))
+
+    server.onConnect?.(conn as unknown as Connection, room, FAKE_CTX)
+    await server.onMessage?.(
+      JSON.stringify({ v: 1, t: "hello", p: hello }),
+      conn as unknown as Connection,
+      room,
+    )
+    server.onClose?.(conn as unknown as Connection)
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // pending was cleared: a later frame on the same id is now unknown
+    await server.onMessage?.(
+      JSON.stringify({ v: 1, t: "scene", p: {} }),
+      conn as unknown as Connection,
+      room,
+    )
+    expect(conn.close).toHaveBeenCalledWith(1000, "session lost — resync please")
+  })
+
   it("answers a post-welcome ping with a pong (in-session liveness, no hooks needed)", async () => {
     const kp = await makeKeypair()
     const hello = await signHello(baseHello(), kp.privateKey)

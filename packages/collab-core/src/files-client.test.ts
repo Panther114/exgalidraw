@@ -500,17 +500,49 @@ describe("file-put / file-get over the client (team room, plaintext)", () => {
     const dataURL = bytesToDataURL(new TextEncoder().encode(secret), "image/png")
     const { fileId } = await hydrator.putFile({ mimeType: "image/png", dataURL })
 
-    // the stored unit is opaque ciphertext — plaintext never reaches the relay
+    // the stored unit is opaque ciphertext in the relay envelope shape:
+    // p is only {c, iv}; sig/signer ride at the envelope level (058 §2.2)
     const stored = state.files.get(fileId)!
-    const storedEnv = stored.envelope as { t: string; p: { c: string; iv: string; sig: string; signer: unknown } }
+    const storedEnv = stored.envelope as {
+      t: string
+      p: { c: string; iv: string }
+      sig: string
+      signer: { profileId: string; key: string }
+    }
     expect(storedEnv.t).toBe("file-data")
-    expect(storedEnv.p).toMatchObject({ c: expect.any(String), iv: expect.any(String), sig: expect.any(String) })
-    expect(JSON.stringify(storedEnv.p)).not.toContain(secret)
+    expect(storedEnv.p).toMatchObject({ c: expect.any(String), iv: expect.any(String) })
+    expect(Object.keys(storedEnv.p).sort()).toEqual(["c", "iv"])
+    expect(typeof storedEnv.sig).toBe("string")
+    expect(storedEnv.signer).toMatchObject({ profileId: "u-1", key: expect.any(String) })
+    expect(JSON.stringify(storedEnv)).not.toContain(secret)
 
     // fetch decrypts back to the dataURL
     const result = await hydrator.hydrate(fileId)
     expect(result.status).toBe("ok")
     if (result.status === "ok") expect(result.dataURL).toBe(dataURL)
+    client.close()
+    hydrator.dispose()
+  })
+
+  it("tolerates the legacy nested SignedFrame shape on receive (p:{c,iv,sig,signer})", async () => {
+    const { state, wsFactory } = makeRelay()
+    const client = makeClient({ wsFactory })
+    const key = await deriveContentKey({ baseSecret: randomSecret(), shareId: ROOM })
+    const signer = await makeSigner("u-1")
+    const hydrator = new FileHydrator({ client, privacy: "private", roomId: ROOM, key, signer })
+    connectAndWelcome(client)
+
+    const dataURL = bytesToDataURL(new TextEncoder().encode("legacy-nested"), "image/png")
+    const fileId = await fileIdFor(dataURLToBytes(dataURL))
+    const legacyFrame = await encryptFile(dataURL, key, ROOM, fileId, signer)
+    // old sender shape: SignedFrame nested inside p
+    state.files.set(fileId, {
+      mimeType: "image/png",
+      envelope: { v: 1, t: "file-data", p: legacyFrame },
+    })
+
+    const result = await hydrator.hydrate(fileId)
+    expect(result).toEqual({ status: "ok", fileId, mimeType: "image/png", dataURL })
     client.close()
     hydrator.dispose()
   })
@@ -683,6 +715,31 @@ describe("offline fetch queue", () => {
     expect(state.gets).toEqual([fileId]) // drained once, deduped
     clientB.close()
     queued.dispose()
+  })
+
+  it("queues a putFile while disconnected and sends it once on the next open", async () => {
+    const { client, hydrator, state } = setupTeam()
+    const dataURL = bytesToDataURL(new TextEncoder().encode("offline-img"), "image/png")
+    const res = await hydrator.putFile({ mimeType: "image/png", dataURL })
+    expect(res.uploaded).toBe(false)
+    expect(state.puts).toHaveLength(0)
+    expect(hydrator.cached(res.fileId)?.dataURL).toBe(dataURL)
+
+    const ws1 = connectAndWelcome(client)
+    expect(state.puts).toEqual([
+      { fileId: res.fileId, mimeType: "image/png", size: "offline-img".length },
+    ])
+    expect(state.files.has(res.fileId)).toBe(true)
+
+    // reconnect: the queued upload was already sent once — no duplicate put
+    ws1.close()
+    await sleep(30)
+    const ws2 = StubSocket.instances[StubSocket.instances.length - 1]
+    ws2.open()
+    await flush()
+    expect(state.puts).toHaveLength(1)
+    client.close()
+    hydrator.dispose()
   })
 
   it("re-queues during a disconnect and drains automatically on reconnect", async () => {

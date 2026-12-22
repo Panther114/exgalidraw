@@ -196,10 +196,9 @@ export class CollabRoomServer extends Server<RelayEnvExt> {
   onClose(conn: Connection): void {
     const composed = this.composed
     if (composed === undefined) return // never reached the handlers layer (e.g. hibernation-surviving socket)
-    this.conns.delete(conn.id)
-    this.rate.reset(conn.id)
-    composed.state.leave(conn.id)
-    composed.files.leave(conn.id)
+    // Route through the handlers layer so server.ts clears its pending entry
+    // and the composed onClose hook runs the single room leave.
+    composed.handlers.onClose(conn)
   }
 
   onRequest(): Response {

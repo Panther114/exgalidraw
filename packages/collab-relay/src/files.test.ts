@@ -10,11 +10,11 @@
  * PartyKit runtime needed.
  */
 import { describe, expect, it } from "vitest"
-import { b64urlToBytes, bytesToB64url, deriveContentKey, encryptContent, fileGetCanon } from "collab-core"
-import type { ContentSigner } from "collab-core"
-import { rebuildCanon } from "./verify"
+import { FileHydrator, b64urlToBytes, bytesToB64url, bytesToDataURL, deriveContentKey, encryptContent, fileGetCanon } from "collab-core"
+import type { CollabClient, ContentSigner } from "collab-core"
+import { isFileDataUnit, rebuildCanon, verifyStore } from "./verify"
 import type { MemberKey, SignedContentEnvelope, StorableContentType } from "./verify"
-import { createFileStore, deriveFileId, MAX_FILE_BYTES } from "./files"
+import { createFileStore, deriveFileId, MAX_FILE_BYTES, MAX_FILE_PAYLOAD_BYTES } from "./files"
 import type { FileStore, FileStoreOptions, StoredFileRecord } from "./files"
 import type { RoomHooks, RoomStorage } from "./room"
 
@@ -255,13 +255,13 @@ describe("putFile / getFile", () => {
     expect(JSON.parse(hooks.sent[0]).p.code).toBe("CHUNK_INVALID")
   })
 
-  it("reassembled payload over the 20MB cap is refused + nothing stored (051 §7)", async () => {
+  it("reassembled payload over the serialized cap is refused + nothing stored (051 §7)", async () => {
     const kp = await makeKeypair()
     const { store, storage, hooks } = makeStore()
     const fileId = "f-reassembled-big"
     // legal header (small declared size passes beginPut), but the reassembled
     // envelope is huge — sign a frame whose ciphertext alone exceeds the cap.
-    const hugeC = "A".repeat(MAX_FILE_BYTES + 1024)
+    const hugeC = "A".repeat(MAX_FILE_PAYLOAD_BYTES + 1024)
     const unit = await signEnvelope("file-data", ROOM, hugeC, IV, kp, "member-1", fileId)
 
     store.beginPut("conn-1", { fileId, mimeType: "application/octet-stream", size: 100 })
@@ -275,6 +275,84 @@ describe("putFile / getFile", () => {
     // error frame to the sender
     expect(hooks.sent).toHaveLength(1)
     expect(JSON.parse(hooks.sent[0]).p.code).toBe("CHUNK_INVALID")
+  })
+
+  it("accepts a 20MB decoded team file — base64 dataURL overhead fits the serialized cap", async () => {
+    const { store, storage } = makeStore()
+    const fileId = "f-20mb-team"
+    const big = "x".repeat(MAX_FILE_BYTES)
+    const dataURL = `data:image/png;base64,${btoa(big)}`
+    const unit = { v: 1 as const, t: "file-data" as const, p: dataURL }
+    const serializedBytes = new TextEncoder().encode(JSON.stringify(unit)).length
+    // old cap (20MB on the serialized payload) would reject a legal 20MB blob
+    expect(serializedBytes).toBeGreaterThan(MAX_FILE_BYTES)
+    expect(serializedBytes).toBeLessThanOrEqual(MAX_FILE_PAYLOAD_BYTES)
+
+    store.beginPut("conn-1", { fileId, mimeType: "image/png", size: MAX_FILE_BYTES })
+    const res = await store.putFile("conn-1", unit, member(await makeKeypair()))
+    expect(res).toEqual({ ok: true, fileId, stored: "stored" })
+    expect(await storage.get(`file:${fileId}`)).toBeDefined()
+  })
+
+  it("accepts the worst-case 20MB decoded private envelope (base64-of-ciphertext-of-JSON-of-dataURL)", async () => {
+    const kp = await makeKeypair()
+    const { store, storage } = makeStore()
+    const fileId = "f-20mb-private"
+    // Exact worst-case serialized size for a MAX_FILE_BYTES blob:
+    // base64 dataURL → JSON string (+2) → AES-GCM tag (+16) → base64url.
+    const dataURLChars = "data:image/png;base64,".length + Math.ceil(MAX_FILE_BYTES / 3) * 4
+    const ciphertextBytes = dataURLChars + 2 + 16
+    const cChars = Math.ceil(ciphertextBytes / 3) * 4
+    const unit = await signEnvelope("file-data", ROOM, "A".repeat(cChars), IV, kp, "member-1", fileId)
+    const serializedBytes = new TextEncoder().encode(JSON.stringify(unit)).length
+    expect(serializedBytes).toBeGreaterThan(MAX_FILE_BYTES)
+    expect(serializedBytes).toBeLessThanOrEqual(MAX_FILE_PAYLOAD_BYTES)
+
+    store.beginPut("conn-1", { fileId, mimeType: "image/png", size: MAX_FILE_BYTES })
+    const res = await store.putFile("conn-1", unit, member(kp))
+    expect(res).toEqual({ ok: true, fileId, stored: "stored" })
+    expect(await storage.get(`file:${fileId}`)).toBeDefined()
+  })
+
+  it("real FileHydrator private frame passes isFileDataUnit + verifyStore", async () => {
+    const kp = await makeKeypair()
+    const sent: unknown[] = []
+    const fakeClient = {
+      isOpen: true,
+      send(env: unknown) {
+        sent.push(env)
+      },
+      addMessageListener() {
+        return () => {}
+      },
+      addOpenListener() {
+        return () => {}
+      },
+    } as unknown as CollabClient
+    const key = await deriveContentKey({ baseSecret: "A".repeat(43), shareId: ROOM })
+    const signer: ContentSigner = {
+      profileId: "member-1",
+      privateKey: kp.privateKey,
+      publicKey: b64urlToBytes(kp.publicKeyB64url),
+    }
+    const hydrator = new FileHydrator({ client: fakeClient, privacy: "private", roomId: ROOM, key, signer })
+    const dataURL = bytesToDataURL(new TextEncoder().encode("client-produced"), "image/png")
+    const res = await hydrator.putFile({ mimeType: "image/png", dataURL })
+    expect(res.uploaded).toBe(true)
+
+    const frame = sent.find((f) => (f as { t?: string }).t === "file-data")
+    expect(frame).toEqual({
+      v: 1,
+      t: "file-data",
+      p: { c: expect.any(String), iv: expect.any(String) },
+      sig: expect.any(String),
+      signer: { profileId: "member-1", key: kp.publicKeyB64url },
+    })
+    expect(isFileDataUnit(frame)).toBe(true)
+    await expect(
+      verifyStore(frame as SignedContentEnvelope, member(kp), { shareId: ROOM, fileId: res.fileId }),
+    ).resolves.toEqual({ ok: true })
+    hydrator.dispose()
   })
 
   it("store-verify fails silently for a wrong signer (058 §3.3) — nothing stored, no error frame", async () => {

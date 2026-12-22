@@ -50,8 +50,18 @@ import { fileNotFound, isFileDataUnit, isPlaintextFileData, isSignedContentEnvel
 import type { ErrorPayload, FileDataUnit, MemberKey, SignedContentEnvelope } from "./verify"
 import type { RoomHooks, RoomStorage } from "./room"
 
-/** 051 §7: per-file v1 cap, enforced on the REASSEMBLED payload the relay actually holds. */
+/** 051 §7: per-file v1 cap on DECODED content bytes (declared size + client cap). */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
+
+/**
+ * Cap on the serialized file-data unit the relay actually holds. A 20MB
+ * decoded blob travels as a base64 dataURL (4/3), JSON-string-encoded (+2),
+ * AES-GCM encrypted (+16B tag in private rooms), then base64url ciphertext
+ * (4/3) — worst case ~16/9 × decoded bytes. Add headroom for the mime prefix
+ * and the envelope metadata (iv/sig/signer). Measured on the serialized
+ * size, not decoded bytes.
+ */
+export const MAX_FILE_PAYLOAD_BYTES = Math.ceil((MAX_FILE_BYTES * 16) / 9) + 64 * 1024
 
 /** room.storage key prefix for file units (052 §4 files map → flat keys). */
 export const FILE_KEY_PREFIX = "file:"
@@ -258,13 +268,14 @@ class FileStoreImpl implements FileStore {
       }
     }
 
-    // 20MB v1 cap (051 §7), enforced on the REASSEMBLED payload — the bytes the
-    // relay actually holds (ciphertext in private rooms: cap applies to those
-    // bytes, 051 §8). The relay measures independently of the client's claim.
+    // 20MB decoded-file cap (051 §7), enforced on the REASSEMBLED serialized
+    // payload — the bytes the relay actually holds, including the base64 /
+    // JSON / encryption overhead (ciphertext in private rooms, 051 §8). The
+    // relay measures independently of the client's claim.
     const serialized = new TextEncoder().encode(JSON.stringify(unit))
-    if (serialized.length > MAX_FILE_BYTES) {
+    if (serialized.length > MAX_FILE_PAYLOAD_BYTES) {
       // 052 §5 guard: drop + error{CHUNK_INVALID} — refused, never partial relay state (051 §7)
-      const reason = `file-put exceeds the 20MB v1 cap (051 §7): reassembled payload ${serialized.length} bytes > ${MAX_FILE_BYTES}; refused, nothing stored`
+      const reason = `file-put exceeds the 20MB v1 cap (051 §7): serialized payload ${serialized.length} bytes > ${MAX_FILE_PAYLOAD_BYTES}; refused, nothing stored`
       this.sendError(connId, "CHUNK_INVALID", reason)
       return { ok: false, code: "CHUNK_INVALID", reason }
     }

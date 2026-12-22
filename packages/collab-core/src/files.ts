@@ -24,15 +24,16 @@
  *                that fails its own signature)
  *
  * Tier rule (051 §8 / 052): `privacy: "team"` ⇒ file-data p = the plaintext
- * dataURL string; `privacy: "private"` ⇒ p = a SignedFrame {c, iv, sig,
- * signer} produced by encryptFile. The client transport never sees the file
- * domain — files.ts rides the client's generic `send` seam + the
- * addMessageListener/addOpenListener seams (task 051 client extension).
+ * dataURL string; `privacy: "private"` ⇒ the relay's signed content envelope
+ * shape {v, t:"file-data", p:{c, iv}, sig, signer} (058 §2.2), matching the
+ * scene/seed signed units the relay stores and verifies. The client transport
+ * never sees the file domain — files.ts rides the client's generic `send`
+ * seam + the addMessageListener/addOpenListener seams (task 051 client extension).
  *
  * Offline queue (051: no user action): hydrate() while disconnected keeps
- * the promise pending and queues the request; on the next socket open
- * (initial dial OR reconnect, after hello on the ordered channel) the queue
- * drains automatically.
+ * the promise pending and queues the request, and putFile() queues the
+ * upload; on the next socket open (initial dial OR reconnect, after hello on
+ * the ordered channel) both queues drain automatically (each upload once).
  *
  * Purity: WebCrypto only — dependency-free (collab-core constraint).
  */
@@ -46,7 +47,7 @@ import {
   encryptContent,
   signFileGet,
 } from "./envelope"
-import type { ContentSigner, SignedFrame } from "./envelope"
+import type { ContentSigner, EncryptedPayload, SignedFrame, SignerRef } from "./envelope"
 import { PROTOCOL_VERSION } from "./wire"
 import type { WireEnvelope } from "./wire"
 
@@ -196,8 +197,11 @@ export interface FilePutMeta {
 }
 
 /** 051 §2/§8 + 058 §2.2: the file-data body envelope — plaintext dataURL in
- *  team rooms, SignedFrame ciphertext in private rooms. */
-export type FileDataEnvelope = { v: 1; t: "file-data"; p: string | SignedFrame }
+ *  team rooms, or the relay's signed content envelope shape
+ *  `{v, t:"file-data", p:{c, iv}, sig, signer}` in private rooms. */
+export type FileDataEnvelope =
+  | { v: 1; t: "file-data"; p: string }
+  | { v: 1; t: "file-data"; p: EncryptedPayload; sig: string; signer: SignerRef }
 
 /**
  * Send a file-put: the header frame FIRST, then the data frame (051 §2 —
@@ -391,6 +395,11 @@ export class FileHydrator {
   /** the relay's `file` header awaiting its file-data body (single in-flight
    *  file response per connection, in order) */
   private fileHeader: { fileId: string; mimeType: string } | null = null
+  /** file-put uploads queued while disconnected — drained once on the next open */
+  private readonly pendingUploads = new Map<
+    string,
+    { meta: FilePutMeta; dataFrame: FileDataEnvelope }
+  >()
   private readonly unsubMessage: () => void
   private readonly unsubOpen: () => void
 
@@ -420,6 +429,7 @@ export class FileHydrator {
       entry.resolve({ status: "not-found", fileId, retried: this.retried.has(fileId) })
     }
     this.pending.clear()
+    this.pendingUploads.clear()
     this.outstanding.length = 0
     this.fileHeader = null
   }
@@ -507,7 +517,7 @@ export class FileHydrator {
    * skipped (content addressing ⇒ dedup for free, 051 §3). The blob is
    * registered locally (known + cache) so the inserting member never
    * re-fetches it. `uploaded: false` means the client was disconnected — the
-   * page should retry on reconnect (the offline queue covers FETCH only).
+   * upload is queued and drains automatically on the next socket open (once).
    */
   async putFile(input: { mimeType: string; dataURL: string }): Promise<{
     fileId: string
@@ -521,17 +531,35 @@ export class FileHydrator {
       return { fileId, size: bytes.length, uploaded: false } // dedup — already here
     }
     const meta: FilePutMeta = { fileId, mimeType: input.mimeType, size: bytes.length }
-    const dataFrame: FileDataEnvelope =
-      this.opts.privacy === "private"
-        ? {
-            v: 1,
-            t: "file-data",
-            // constructor guarantees key + signer for private rooms
-            p: await encryptFile(input.dataURL, this.opts.key!, this.opts.roomId, fileId, this.opts.signer!),
-          }
-        : { v: 1, t: "file-data", p: input.dataURL }
+    let dataFrame: FileDataEnvelope
+    if (this.opts.privacy === "private") {
+      // constructor guarantees key + signer for private rooms
+      const frame = await encryptFile(
+        input.dataURL,
+        this.opts.key!,
+        this.opts.roomId,
+        fileId,
+        this.opts.signer!,
+      )
+      // 058 §2.2 relay envelope shape: p is only {c, iv}; sig/signer ride at
+      // the envelope level (matches scene/seed signed units on the wire).
+      dataFrame = {
+        v: 1,
+        t: "file-data",
+        p: { c: frame.c, iv: frame.iv },
+        sig: frame.sig,
+        signer: frame.signer,
+      }
+    } else {
+      dataFrame = { v: 1, t: "file-data", p: input.dataURL }
+    }
     const wasOpen = this.opts.client.isOpen
-    sendFilePut(this.opts.client, meta, dataFrame)
+    if (wasOpen) {
+      sendFilePut(this.opts.client, meta, dataFrame)
+    } else {
+      // Offline: queue the upload; drain() sends it once on the next open.
+      this.pendingUploads.set(fileId, { meta, dataFrame })
+    }
     this.known.add(fileId)
     this.cache.put(fileId, { dataURL: input.dataURL, mimeType: input.mimeType, size: bytes.length, lastRetrieved: Date.now() })
     return { fileId, size: bytes.length, uploaded: wasOpen }
@@ -556,7 +584,7 @@ export class FileHydrator {
         return
       }
       case "file-data":
-        void this.handleFileData(env.p)
+        void this.handleFileData(env)
         return
       case "error": {
         const p = env.p as { code?: unknown }
@@ -571,7 +599,7 @@ export class FileHydrator {
     }
   }
 
-  private async handleFileData(payload: unknown): Promise<void> {
+  private async handleFileData(env: WireEnvelope): Promise<void> {
     const header = this.fileHeader
     this.fileHeader = null
     if (header === null) return // no pending file response — ignore
@@ -579,7 +607,10 @@ export class FileHydrator {
     let dataURL: string
     if (this.opts.privacy === "private") {
       try {
-        dataURL = await decryptFile(payload as SignedFrame, this.opts.key!, this.opts.roomId, fileId)
+        // Relay shape {v, t, p:{c,iv}, sig, signer} (058 §2.2); tolerate the
+        // legacy nested shape p:{c,iv,sig,signer} for older senders.
+        const frame = extractSignedFrame(env, env.p)
+        dataURL = await decryptFile(frame, this.opts.key!, this.opts.roomId, fileId)
       } catch (e) {
         // GcmAuthError = the definitive stale-key signal (058 §5); anything
         // else is a malformed frame — drop silently (058 §3.3 self-healing)
@@ -588,6 +619,7 @@ export class FileHydrator {
         return
       }
     } else {
+      const payload = env.p
       if (typeof payload !== "string") {
         this.resolve(fileId, { status: "error", fileId, reason: "file-data payload must be a dataURL string (051 §2)" })
         return
@@ -670,6 +702,40 @@ export class FileHydrator {
   private drain(): void {
     this.fileHeader = null
     this.outstanding.length = 0
+    for (const [fileId, entry] of this.pendingUploads) {
+      this.pendingUploads.delete(fileId)
+      sendFilePut(this.opts.client, entry.meta, entry.dataFrame)
+    }
     for (const fileId of this.pending.keys()) this.sendGet(fileId)
   }
+}
+
+/** Normalize a private file-data envelope to a SignedFrame for decryptFile.
+ *  Accepts the relay shape ({p:{c,iv}, sig, signer}) and tolerates the old
+ *  nested shape ({p:{c,iv,sig,signer}}). */
+function extractSignedFrame(env: WireEnvelope, payload: unknown): SignedFrame {
+  const p = payload as Record<string, unknown> | null
+  if (p === null || typeof p !== "object" || Array.isArray(p)) {
+    throw new FrameFormatError("file-data payload must be { c, iv } with envelope sig/signer (058 §2.2)")
+  }
+  const { c, iv } = p
+  if (typeof c !== "string" || typeof iv !== "string") {
+    throw new FrameFormatError("file-data payload must be { c, iv } with envelope sig/signer (058 §2.2)")
+  }
+  const e = env as unknown as Record<string, unknown>
+  const sig = typeof e.sig === "string" ? e.sig : p.sig
+  const signer = e.signer ?? p.signer
+  if (
+    typeof sig !== "string" ||
+    signer === null ||
+    typeof signer !== "object" ||
+    Array.isArray(signer)
+  ) {
+    throw new FrameFormatError("file-data envelope must carry sig + signer (058 §2.2)")
+  }
+  const s = signer as Record<string, unknown>
+  if (typeof s.profileId !== "string" || typeof s.key !== "string") {
+    throw new FrameFormatError("file-data signer must be { profileId, key } (058 §2.2)")
+  }
+  return { c, iv, sig, signer: { profileId: s.profileId, key: s.key } }
 }

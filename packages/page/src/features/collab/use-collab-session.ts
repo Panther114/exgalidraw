@@ -402,6 +402,9 @@ export function useCollabSession({
   /** Latest scene reported by Excalidraw as a genuine local edit. */
   const localSceneRef = useRef<CollabScene | null>(null);
   const localDirtyRef = useRef(false);
+  /** Set by leave() — blocks a racing debounced persist from rewriting the
+   *  session cache after clearSession. */
+  const persistBlockedRef = useRef(false);
   /** A local edit made before the first remote scene must not be discarded by
    * the initial snapshot; handleFirstScene merges it against the boot scene. */
   const pendingLocalSceneRef = useRef<CollabScene | null>(null);
@@ -584,6 +587,7 @@ export function useCollabSession({
    * last synced scene — local edits never overwrite it. */
   const persistSession = useCallback(
     (edited: CollabScene) => {
+      if (persistBlockedRef.current) return;
       void saveSession(shareId, { edited, base: baseSceneRef.current });
     },
     [shareId],
@@ -703,6 +707,7 @@ export function useCollabSession({
     // else the profile default (identity.name). identity is non-null here.
     const effectiveName = room?.myName ?? identity.name;
     let disposed = false;
+    persistBlockedRef.current = false;
     void (async () => {
       const cached = await loadSession(shareId).catch(() => undefined);
       if (disposed) return;
@@ -1215,6 +1220,8 @@ export function useCollabSession({
   }, []);
 
   const leave = useCallback(() => {
+    persistBlockedRef.current = true;
+    debouncedPersist.cancel();
     clientRef.current?.close();
     clientRef.current = null;
     hydratorRef.current?.dispose();
@@ -1241,7 +1248,7 @@ export function useCollabSession({
     namedLabelRef.current = null;
     setRoomName(null);
     void clearSession(shareId);
-  }, [shareId]);
+  }, [shareId, debouncedPersist]);
 
   const seed = useCallback(() => {
     void seedCurrentCanvas();
