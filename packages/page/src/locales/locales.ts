@@ -2,14 +2,14 @@ import { getLang } from "@/lib/utils";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
-export function initI18n() {
-  i18n.use(initReactI18next).init({
-    resources: {
-      en: {
-        translation: {
+export const resources = {
+  en: {
+    translation: {
           "Exit Presentation": "Exit Presentation",
           "Enter Presentation": "Enter Presentation",
           "Edit Slides": "Edit Slides",
+          "Slide Previous": "Slide Previous",
+          "Slide Next": "Slide Next",
           "Marker": "Marker",
           "Gallery": "Gallery",
           "marker": "marker",
@@ -39,6 +39,7 @@ export function initI18n() {
           "Rename Drawing": "Rename Drawing",
           "Enter a new name for this drawing": "Enter a new name for this drawing",
           "Drawing name": "Drawing name",
+          "Updated: {{time}}": "Updated: {{time}}",
           "Overwrite Drawing": "Overwrite Drawing",
           'Overwrite "{{name}}" with current canvas? This cannot be undone.': 'Overwrite "{{name}}" with current canvas? This cannot be undone.',
           "Delete Drawing": "Delete Drawing",
@@ -59,6 +60,10 @@ export function initI18n() {
           "Rename Collection": "Rename Collection",
           'Delete collection "{{name}}"? This will remove the collection but keep the drawings.': 'Delete collection "{{name}}"? This will remove the collection but keep the drawings.',
           
+          "Failed to create collection": "Failed to create collection",
+          "Failed to rename collection": "Failed to rename collection",
+          "Failed to delete collection": "Failed to delete collection",
+
           "Drawing deleted successfully": "Drawing deleted successfully",
           "Failed to delete drawing": "Failed to delete drawing",
           "Drawing renamed successfully": "Drawing renamed successfully",
@@ -180,6 +185,7 @@ export function initI18n() {
           "CollabOrg": "Org",
           "CollabLocalRelay": "Local relay",
           "CollabTrustAndConnect": "Trust & connect",
+          "CollabTrustConnect": "Trust & connect",
           "CollabReplacesServer": "This replaces your current server. Rooms from the old server stay in your list but gray out — nothing is deleted.",
           "CollabSwitchServer": "Switch team server?",
           "CollabAlreadyConnected": "You're already connected to this server",
@@ -392,6 +398,8 @@ export function initI18n() {
           "Exit Presentation": "退出演示",
           "Enter Presentation": "进入演示",
           "Edit Slides": "编辑幻灯片",
+          "Slide Previous": "上一张幻灯片",
+          "Slide Next": "下一张幻灯片",
           "Marker": "标记工具",
           "Gallery": "画廊",
           "marker": "标记",
@@ -421,6 +429,7 @@ export function initI18n() {
           "Rename Drawing": "重命名画布",
           "Enter a new name for this drawing": "为此画布输入新名称",
           "Drawing name": "画布名称",
+          "Updated: {{time}}": "更新于 {{time}}",
           "Overwrite Drawing": "覆盖画布",
           'Overwrite "{{name}}" with current canvas? This cannot be undone.': '用当前画布覆盖 "{{name}}"？此操作无法撤销。',
           "Delete Drawing": "删除画布",
@@ -441,6 +450,10 @@ export function initI18n() {
           "Rename Collection": "重命名集合",
           'Delete collection "{{name}}"? This will remove the collection but keep the drawings.': '删除集合 "{{name}}"？这将删除集合但保留画布。',
           
+          "Failed to create collection": "创建集合失败",
+          "Failed to rename collection": "重命名集合失败",
+          "Failed to delete collection": "删除集合失败",
+
           "Drawing deleted successfully": "画布删除成功",
           "Failed to delete drawing": "删除画布失败",
           "Drawing renamed successfully": "画布重命名成功",
@@ -562,6 +575,7 @@ export function initI18n() {
           "CollabOrg": "组织",
           "CollabLocalRelay": "本地中继",
           "CollabTrustAndConnect": "信任并连接",
+          "CollabTrustConnect": "信任并连接",
           "CollabReplacesServer": "这将替换你当前的服务器。旧服务器的房间会保留在列表中但置灰，不会被删除。",
           "CollabSwitchServer": "切换团队服务器？",
           "CollabAlreadyConnected": "你已连接到此服务器",
@@ -769,7 +783,11 @@ export function initI18n() {
           "CollabCreateFromCanvasFailed": "无法创建房间 — 请重试",
         },
       },
-    },
+};
+
+export function initI18n() {
+  i18n.use(initReactI18next).init({
+    resources,
     lng: getLang(),
     fallbackLng: "en",
 

@@ -15,11 +15,13 @@ vi.mock("@/features/editor/utils/indexdb", () => ({
   updateCollection: vi.fn(),
   deleteCollection: vi.fn(),
   clearGalleryData: vi.fn(),
+  replaceWorkspace: vi.fn(),
 }));
 
 describe("useDrawingCrud", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(indexdb.updateDrawing).mockResolvedValue(true);
   });
 
   describe("Drawing CRUD Operations", () => {
@@ -113,6 +115,16 @@ describe("useDrawingCrud", () => {
 
       expect(indexdb.updateDrawing).toHaveBeenCalledWith("drawing-123", updates);
       expect(indexdb.updateDrawing).toHaveBeenCalledTimes(1);
+    });
+
+    test("update should reject when updateDrawing reports the drawing is missing", async () => {
+      vi.mocked(indexdb.updateDrawing).mockResolvedValue(false);
+
+      const { result } = renderHook(() => useDrawingCrud());
+
+      await expect(
+        result.current.update("missing-id", { name: "Updated Name" })
+      ).rejects.toThrow("Drawing not found");
     });
 
     test("remove should call deleteDrawing with id", async () => {
@@ -226,6 +238,19 @@ describe("useDrawingCrud", () => {
       await result.current.clearGalleryData();
 
       expect(indexdb.clearGalleryData).toHaveBeenCalledTimes(1);
+    });
+
+    test("replaceWorkspace should call replaceWorkspace with drawings and collections", async () => {
+      const { result } = renderHook(() => useDrawingCrud());
+      const drawings: indexdb.Drawing[] = [];
+      const collections: indexdb.Collection[] = [
+        { id: "c1", name: "Work", createdAt: 1 },
+      ];
+
+      await result.current.replaceWorkspace(drawings, collections);
+
+      expect(indexdb.replaceWorkspace).toHaveBeenCalledWith(drawings, collections);
+      expect(indexdb.replaceWorkspace).toHaveBeenCalledTimes(1);
     });
 
     test("save should propagate errors from saveDrawing", async () => {

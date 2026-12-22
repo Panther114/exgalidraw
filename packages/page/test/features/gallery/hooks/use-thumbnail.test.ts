@@ -186,6 +186,39 @@ describe("useThumbnail", () => {
     ).rejects.toThrow("Export failed");
   });
 
+  test("should regenerate thumbnail when element version changes", async () => {
+    const mockBlob = new Blob(["mock-image-data"], { type: "image/webp" });
+    vi.mocked(excalidraw.exportToBlob).mockResolvedValue(mockBlob);
+
+    const element = {
+      id: "1",
+      type: "rectangle" as const,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      version: 1,
+      versionNonce: 10,
+    };
+
+    const { result } = renderHook(() => useThumbnail());
+    await result.current.generateThumbnail([element] as any, {});
+    await result.current.generateThumbnail([{ ...element }] as any, {});
+    expect(excalidraw.exportToBlob).toHaveBeenCalledTimes(1);
+
+    await result.current.generateThumbnail(
+      [{ ...element, versionNonce: 11 }] as any,
+      {}
+    );
+    expect(excalidraw.exportToBlob).toHaveBeenCalledTimes(2);
+
+    await result.current.generateThumbnail(
+      [{ ...element, versionNonce: 11, version: 2 }] as any,
+      {}
+    );
+    expect(excalidraw.exportToBlob).toHaveBeenCalledTimes(3);
+  });
+
   test("should handle Blob to base64 conversion error", async () => {
     const mockBlob = new Blob(["mock-image-data"], { type: "image/webp" });
     vi.mocked(excalidraw.exportToBlob).mockResolvedValue(mockBlob);

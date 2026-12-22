@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { getDrawingsFilesOnly, getFiles, batchSaveFile } from "../../editor/utils/indexdb";
+import { getDrawingsFilesOnly, getFiles, deleteFiles } from "../../editor/utils/indexdb";
+import { KeyForElements } from "../../editor/utils/local";
 import { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
 const LAST_CLEANUP_KEY = "gallery_last_cleanup";
@@ -23,26 +24,24 @@ export function useFileCleanup(excalidrawAPI: ExcalidrawImperativeAPI | null) {
       
       // Get files from saved drawings
       drawings.forEach((drawing: { id: string; files: string }) => {
-        try {
-          const files = JSON.parse(drawing.files);
-          Object.keys(files).forEach((fileId) => {
-            referencedFileIds.add(fileId);
-          });
-        } catch (error) {
-          console.error(`Failed to parse files for drawing ${drawing.id}:`, error);
-        }
+        // An unreadable record throws, since its files cannot be told from orphans.
+        Object.keys(JSON.parse(drawing.files)).forEach((fileId) => {
+          referencedFileIds.add(fileId);
+        });
+      });
+
+      // The stored canvas of the local editor, which this page may not have open.
+      const storedElements: Array<{ fileId?: string | null }> =
+        JSON.parse(localStorage.getItem(KeyForElements) ?? "[]");
+      storedElements.forEach(({ fileId }) => {
+        if (fileId) referencedFileIds.add(fileId);
       });
       
       // Get files from current working canvas
       if (excalidrawAPI) {
-        try {
-          const currentFiles = excalidrawAPI.getFiles();
-          Object.keys(currentFiles).forEach((fileId) => {
-            referencedFileIds.add(fileId);
-          });
-        } catch (error) {
-          console.error("Failed to get current canvas files:", error);
-        }
+        Object.keys(excalidrawAPI.getFiles()).forEach((fileId) => {
+          referencedFileIds.add(fileId);
+        });
       }
       
       const orphanedFiles = allFiles.filter(
@@ -50,11 +49,7 @@ export function useFileCleanup(excalidrawAPI: ExcalidrawImperativeAPI | null) {
       );
       
       if (orphanedFiles.length > 0) {
-        const filesToKeep = allFiles.filter((file) =>
-          referencedFileIds.has(file.id)
-        );
-        
-        await batchSaveFile(filesToKeep);
+        await deleteFiles(orphanedFiles.map((file) => file.id));
         
         console.log(`Cleaned up ${orphanedFiles.length} orphaned files`);
       }

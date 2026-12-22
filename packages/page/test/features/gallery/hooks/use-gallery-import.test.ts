@@ -7,13 +7,13 @@ const {
   mockSave,
   mockGetCollections,
   mockSaveCollection,
-  mockClearGalleryData,
+  mockReplaceWorkspace,
   mockLoadAsync,
 } = vi.hoisted(() => ({
   mockSave: vi.fn(),
   mockGetCollections: vi.fn(),
   mockSaveCollection: vi.fn(),
-  mockClearGalleryData: vi.fn(),
+  mockReplaceWorkspace: vi.fn(),
   mockLoadAsync: vi.fn(),
 }));
 
@@ -22,7 +22,7 @@ vi.mock("@/features/gallery/hooks/use-drawing-crud", () => ({
     save: mockSave,
     getCollections: mockGetCollections,
     saveCollection: mockSaveCollection,
-    clearGalleryData: mockClearGalleryData,
+    replaceWorkspace: mockReplaceWorkspace,
   }),
 }));
 
@@ -124,30 +124,107 @@ describe("useGalleryImport", () => {
 
     expect(response).toEqual({ importedCount: 2, failedCount: 0 });
     expect(mockSave).toHaveBeenCalledTimes(2);
-    expect(mockClearGalleryData).not.toHaveBeenCalled();
+    expect(mockReplaceWorkspace).not.toHaveBeenCalled();
     expect(toast.success).toHaveBeenCalledWith("Imported 2 drawings successfully");
   });
 
-  it("clears existing data in overwrite mode before import", async () => {
+  it("replaces the workspace in overwrite mode after parsing drawings", async () => {
+    const entries = [
+      {
+        name: "drawings/a.excalidraw",
+        content: JSON.stringify({ elements: [], appState: {}, files: {} }),
+      },
+    ];
+    mockLoadAsync.mockResolvedValue(
+      createZipMock({
+        entries,
+        metadata: {
+          exportedAt: "2026-03-18T00:00:00.000Z",
+          count: 1,
+          version: "1.1.0",
+          collections: [{ id: "c1", name: "Work", createdAt: 1 }],
+          drawings: [
+            { id: "d1", name: "A", path: "drawings/a.excalidraw", collectionIds: ["c1"] },
+          ],
+        },
+      })
+    );
+
+    const { result } = renderHook(() => useGalleryImport(generateThumbnail));
+    const response = await result.current.importFromZip(
+      new File(["mock"], "backup.zip"),
+      "overwrite"
+    );
+
+    expect(response).toEqual({ importedCount: 1, failedCount: 0 });
+    expect(mockReplaceWorkspace).toHaveBeenCalledTimes(1);
+    const [drawings, collections] = mockReplaceWorkspace.mock.calls[0];
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]).toEqual(
+      expect.objectContaining({ name: "A", collectionIds: ["c1"] })
+    );
+    expect(collections).toEqual([
+      expect.objectContaining({ id: "c1", name: "Work" }),
+    ]);
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockSaveCollection).not.toHaveBeenCalled();
+  });
+
+  it("keeps the existing gallery when overwrite import parses no valid drawings", async () => {
     mockLoadAsync.mockResolvedValue(
       createZipMock({
         entries: [
           {
-            name: "drawings/a.excalidraw",
-            content: JSON.stringify({ elements: [], appState: {}, files: {} }),
+            name: "drawings/bad.excalidraw",
+            content: "not-json",
           },
         ],
       })
     );
 
     const { result } = renderHook(() => useGalleryImport(generateThumbnail));
-    await result.current.importFromZip(new File(["mock"], "backup.zip"), "overwrite");
-
-    expect(mockClearGalleryData).toHaveBeenCalledTimes(1);
-    expect(mockSave).toHaveBeenCalledTimes(1);
-    expect(mockClearGalleryData.mock.invocationCallOrder[0]).toBeLessThan(
-      mockSave.mock.invocationCallOrder[0]
+    const response = await result.current.importFromZip(
+      new File(["mock"], "broken.zip"),
+      "overwrite"
     );
+
+    expect(response).toEqual({ importedCount: 0, failedCount: 1 });
+    expect(mockReplaceWorkspace).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockSaveCollection).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith("No valid drawings found in ZIP");
+    expect(toast.error).toHaveBeenCalledWith("Failed to import 1 drawing(s)");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("replaces with only valid drawings when overwrite import has partial failures", async () => {
+    mockLoadAsync.mockResolvedValue(
+      createZipMock({
+        entries: [
+          {
+            name: "drawings/ok.excalidraw",
+            content: JSON.stringify({ elements: [], appState: {}, files: {} }),
+          },
+          {
+            name: "drawings/bad.excalidraw",
+            content: "not-json",
+          },
+        ],
+      })
+    );
+
+    const { result } = renderHook(() => useGalleryImport(generateThumbnail));
+    const response = await result.current.importFromZip(
+      new File(["mock"], "partial.zip"),
+      "overwrite"
+    );
+
+    expect(response).toEqual({ importedCount: 1, failedCount: 1 });
+    expect(mockReplaceWorkspace).toHaveBeenCalledTimes(1);
+    expect(mockReplaceWorkspace.mock.calls[0][0]).toHaveLength(1);
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Imported 1 drawings successfully");
+    expect(toast.error).toHaveBeenCalledWith("Failed to import 1 drawing(s)");
   });
 
   it("restores collections and mapping from metadata", async () => {

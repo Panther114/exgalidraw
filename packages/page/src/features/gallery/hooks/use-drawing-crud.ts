@@ -13,6 +13,7 @@ import {
   updateCollection as updateCollectionDB,
   deleteCollection as deleteCollectionDB,
   clearGalleryData as clearGalleryDataDB,
+  replaceWorkspace as replaceWorkspaceDB,
 } from "../../editor/utils/indexdb";
 
 export function useDrawingCrud() {
@@ -33,7 +34,10 @@ export function useDrawingCrud() {
   }, []);
 
   const update = useCallback(async (id: string, updates: Partial<Drawing>) => {
-    await updateDrawing(id, updates);
+    const updated = await updateDrawing(id, updates);
+    if (!updated) {
+      throw new Error("Drawing not found");
+    }
   }, []);
 
   const remove = useCallback(async (id: string) => {
@@ -77,6 +81,13 @@ export function useDrawingCrud() {
     await clearGalleryDataDB();
   }, []);
 
+  const replaceWorkspace = useCallback(
+    async (drawings: Drawing[], collections: Collection[]) => {
+      await replaceWorkspaceDB(drawings, collections);
+    },
+    []
+  );
+
   return {
     save,
     getAll,
@@ -90,5 +101,6 @@ export function useDrawingCrud() {
     updateCollection,
     deleteCollection,
     clearGalleryData,
+    replaceWorkspace,
   };
 }

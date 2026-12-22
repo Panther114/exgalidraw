@@ -35,7 +35,8 @@ export function useGalleryImport(
 ) {
   const [t] = useTranslation();
   const [isImporting, setIsImporting] = useState(false);
-  const { save, getCollections, saveCollection, clearGalleryData } = useDrawingCrud();
+  const { save, getCollections, saveCollection, replaceWorkspace } =
+    useDrawingCrud();
 
   const getZipValidationError = useCallback(
     async (zip: JSZip): Promise<ZipValidationError | null> => {
@@ -98,11 +99,8 @@ export function useGalleryImport(
           (entry) => !entry.dir && /^drawings\/.+\.excalidraw$/i.test(entry.name)
         );
 
-        if (mode === "overwrite") {
-          await clearGalleryData();
-        }
-
         const collectionIdMap = new Map<string, string>();
+        const restoredCollections: Collection[] = [];
         if (metadata.collections?.length) {
           const existingCollections = mode === "append" ? await getCollections() : [];
           const existingCollectionByName = new Map(
@@ -121,7 +119,7 @@ export function useGalleryImport(
               name: collection.name,
               createdAt: collection.createdAt || Date.now(),
             };
-            await saveCollection(restoredCollection);
+            restoredCollections.push(restoredCollection);
             collectionIdMap.set(collection.id, restoredCollection.id);
           }
         }
@@ -130,6 +128,7 @@ export function useGalleryImport(
           (metadata.drawings || []).map((drawingMeta) => [drawingMeta.path, drawingMeta])
         );
 
+        const parsedDrawings: Drawing[] = [];
         for (let i = 0; i < drawingEntries.length; i += BATCH_SIZE) {
           const batch = drawingEntries.slice(i, i + BATCH_SIZE);
           for (const entry of batch) {
@@ -159,8 +158,7 @@ export function useGalleryImport(
                 createdAt: drawingMeta?.createdAt || now,
                 updatedAt: drawingMeta?.updatedAt || now,
               };
-              await save(drawing);
-              importedCount += 1;
+              parsedDrawings.push(drawing);
             } catch (error) {
               console.error("Failed to import drawing:", entry.name, error);
               failedCount += 1;
@@ -169,6 +167,24 @@ export function useGalleryImport(
 
           if (i + BATCH_SIZE < drawingEntries.length) {
             await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+        }
+
+        const archiveHasNoDrawings = drawingEntries.length === 0;
+        if (mode === "overwrite") {
+          if (parsedDrawings.length > 0 || archiveHasNoDrawings) {
+            await replaceWorkspace(parsedDrawings, restoredCollections);
+            importedCount = parsedDrawings.length;
+          } else {
+            toast.error(t("No valid drawings found in ZIP"));
+          }
+        } else {
+          for (const collection of restoredCollections) {
+            await saveCollection(collection);
+          }
+          for (const drawing of parsedDrawings) {
+            await save(drawing);
+            importedCount += 1;
           }
         }
 
@@ -189,10 +205,10 @@ export function useGalleryImport(
       }
     },
     [
-      clearGalleryData,
       generateThumbnail,
       getCollections,
       getZipValidationError,
+      replaceWorkspace,
       save,
       saveCollection,
       t,

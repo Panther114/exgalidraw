@@ -15,7 +15,11 @@ export function useThumbnail() {
       files: BinaryFiles
     ): Promise<string> => {
       const cacheKey = JSON.stringify({ 
-        ids: elements.map(e => e.id), 
+        elements: elements.map((e) => ({
+          id: e.id,
+          version: e.version,
+          versionNonce: e.versionNonce,
+        })),
         fileIds: Object.keys(files) 
       });
       

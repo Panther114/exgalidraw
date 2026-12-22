@@ -28,6 +28,7 @@ interface CollectionItemProps {
   collection: { id: string; name: string };
   isSelected: boolean;
   onClick: () => void;
+  onSelectAll: () => void;
   count: number;
   onRename: (id: string, newName: string) => void;
   onDelete: (id: string) => void;
@@ -38,6 +39,7 @@ const CollectionItem = ({
   collection, 
   isSelected, 
   onClick, 
+  onSelectAll,
   count,
   onRename,
   onDelete,
@@ -54,7 +56,7 @@ const CollectionItem = ({
       onResetPage();
       
       if (isSelected) {
-        onClick(); 
+        onSelectAll();
       }
     }
   };
@@ -279,6 +281,7 @@ const CollectionsList = ({ collections, setCollections, drawingCounts, onResetPa
               collection={collection}
               isSelected={selectedId === collection.id}
               onClick={() => handleSelectCollection(collection.id)}
+              onSelectAll={() => handleSelectCollection(null)}
               count={drawingCounts[collection.id] || 0}
               onRename={handleRename}
               onDelete={handleDelete}

@@ -285,9 +285,15 @@ const GallerySidebar = ({ excalidrawAPI }: GallerySidebarProps) => {
     [],
   );
 
-  const handleDrawingDelete = useCallback((id: string) => {
-    setAllDrawings((prev) => prev.filter((d) => d.id !== id));
-  }, []);
+  const handleDrawingDelete = useCallback(
+    (id: string) => {
+      setAllDrawings((prev) => prev.filter((d) => d.id !== id));
+      if (id === currentLoadedId) {
+        setCurrentLoadedId(null);
+      }
+    },
+    [currentLoadedId, setCurrentLoadedId],
+  );
 
   const handleLoadMore = useCallback(() => {
     setCurrentPage((prev) => prev + 1);
@@ -578,10 +584,19 @@ const GallerySidebar = ({ excalidrawAPI }: GallerySidebarProps) => {
     const result = await importFromZip(selectedImportFile, importMode);
     if (result.importedCount > 0) {
       await refreshGalleryData();
+      if (importMode === "overwrite") {
+        setCurrentLoadedId(null);
+      }
     }
     setImportDialogOpen(false);
     setSelectedImportFile(null);
-  }, [importFromZip, importMode, refreshGalleryData, selectedImportFile]);
+  }, [
+    importFromZip,
+    importMode,
+    refreshGalleryData,
+    selectedImportFile,
+    setCurrentLoadedId,
+  ]);
 
   const handleImportCancel = useCallback(() => {
     if (isImporting) return;
@@ -676,7 +691,10 @@ const GallerySidebar = ({ excalidrawAPI }: GallerySidebarProps) => {
                         align="end"
                         side="bottom"
                       >
-                        <Button variant="ghost">
+                        <Button
+                          variant="ghost"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <IconInfoCircle className="h-4 w-4 opacity-50 hover:opacity-100 transition-opacity" />
                         </Button>
                       </Hint>
@@ -699,7 +717,10 @@ const GallerySidebar = ({ excalidrawAPI }: GallerySidebarProps) => {
                         align="end"
                         side="bottom"
                       >
-                        <Button variant="ghost">
+                        <Button
+                          variant="ghost"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <IconInfoCircle className="h-4 w-4 opacity-50 hover:opacity-100 transition-opacity" />
                         </Button>
                       </Hint>
@@ -722,7 +743,10 @@ const GallerySidebar = ({ excalidrawAPI }: GallerySidebarProps) => {
                         align="end"
                         side="bottom"
                       >
-                        <Button variant="ghost">
+                        <Button
+                          variant="ghost"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <IconInfoCircle className="h-4 w-4 opacity-50 hover:opacity-100 transition-opacity" />
                         </Button>
                       </Hint>

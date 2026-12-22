@@ -76,9 +76,12 @@ const DrawingCard = ({
   };
 
   const handleRenameConfirm = async () => {
+    const trimmedName = newName.trim();
+    if (!trimmedName) return;
     try {
-      await update(drawing.id, { name: newName });
-      onUpdate(drawing.id, { name: newName });
+      await update(drawing.id, { name: trimmedName });
+      onUpdate(drawing.id, { name: trimmedName });
+      setNewName(trimmedName);
       toast.success(t("Drawing renamed successfully"));
     } catch (error) {
       console.error("Failed to rename drawing:", error);
@@ -103,14 +106,20 @@ const DrawingCard = ({
 
   const handleAddToCollection = (e: MouseEvent) => {
     e.stopPropagation();
+    setSelectedCollections(drawing.collectionIds || []);
     setShowCollectionDialog(true);
+  };
+
+  const handleCloseCollectionDialog = () => {
+    setSelectedCollections(drawing.collectionIds || []);
+    setShowCollectionDialog(false);
   };
 
   const handleSaveCollections = async () => {
     await update(drawing.id, { collectionIds: selectedCollections });
     onUpdate(drawing.id, { collectionIds: selectedCollections });
     onCollectionCountUpdate();
-    setShowCollectionDialog(false);
+    handleCloseCollectionDialog();
   };
 
   const toggleCollection = (collectionId: string) => {
@@ -123,7 +132,7 @@ const DrawingCard = ({
 
   return (
     <>
-      <Hint label={`Updated: ${format(new Date(drawing.updatedAt), "PP p")}`}>
+      <Hint label={t("Updated: {{time}}", { time: format(new Date(drawing.updatedAt), "PP p") })}>
         <div
           className={cn(
             "group relative flex flex-col gap-2 p-3 rounded-lg border transition-all cursor-pointer h-full",
@@ -208,7 +217,7 @@ const DrawingCard = ({
       {showCollectionDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={() => setShowCollectionDialog(false)}
+          onClick={handleCloseCollectionDialog}
         >
           <div
             className="bg-card rounded-lg p-6 w-full max-w-md mx-4 border border-border shadow-xl"
@@ -247,7 +256,7 @@ const DrawingCard = ({
             <div className="flex gap-2 justify-end">
               <Button
                 variant="ghost"
-                onClick={() => setShowCollectionDialog(false)}
+                onClick={handleCloseCollectionDialog}
               >
                 {t("Cancel")}
               </Button>
