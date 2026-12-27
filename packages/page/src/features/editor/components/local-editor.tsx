@@ -32,6 +32,7 @@ import { useFileCleanup } from "../../gallery/hooks/use-file-cleanup";
 import { currentLoadedDrawingIdAtom } from "@/features/gallery/store/gallery-atoms";
 import TopRightToolbar from "./top-right-toolbar";
 import { useEditorTheme } from "../hooks/use-editor-theme";
+import { useCanvasRestore } from "../hooks/use-canvas-restore";
 
 interface LocalEditorProps {
   lang: string;
@@ -46,6 +47,7 @@ const LocalEditor = ({ lang }: LocalEditorProps) => {
     showSlideQuickNavAtom,
   );
   const { runCleanupIfNeeded } = useFileCleanup(excalidrawAPI);
+  useCanvasRestore(excalidrawAPI);
   const { theme, handleThemeChange } = useEditorTheme();
   const setCurrentLoadedId = useSetAtom(currentLoadedDrawingIdAtom);
 

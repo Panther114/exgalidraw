@@ -13,6 +13,7 @@ import { useFileCleanup } from "../../gallery/hooks/use-file-cleanup";
 import { useSetAtom } from "jotai";
 import { currentLoadedDrawingIdAtom } from "@/features/gallery/store/gallery-atoms";
 import { useEditorTheme } from "../hooks/use-editor-theme";
+import { useCanvasRestore } from "../hooks/use-canvas-restore";
 
 interface QuickMarkerEditorProps {
   lang: string;
@@ -23,6 +24,7 @@ const QuickMarkerEditor = ({ lang }: QuickMarkerEditorProps) => {
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null);
   const { runCleanupIfNeeded } = useFileCleanup(excalidrawAPI);
+  useCanvasRestore(excalidrawAPI);
   const { theme, handleThemeChange } = useEditorTheme();
 
   const updateExcalidrawAPI = useCallback(

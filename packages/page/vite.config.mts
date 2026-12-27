@@ -54,6 +54,52 @@ const trackedText = {
   },
 };
 
+// Excalidraw repaints every visible shape into its own canvas on each zoom step.
+// Rasterizing some rough outlines on the GPU crashes the GPU process of Edge on
+// Direct3D (seen on Intel Arc), which blanks the whole board. Keep the canvases
+// that receive outlines in software: those of the shapes, and exports, which
+// include the board previews. Images and text have no outlines and stay accelerated,
+// as do the canvases on screen. rasterZoom also stops large images from being repainted
+// at more than their own resolution.
+const canvasRaster = {
+  name: "exgalidraw-canvas-raster",
+  transform(source: string, id: string) {
+    id = id.replaceAll("\\", "/");
+    if (!id.includes("@excalidraw/excalidraw/dist/") || !id.endsWith(".js") ||
+        !source.includes("Unimplemented type") || !source.includes(".fillText(")) return;
+    const edits = id.includes("/prod/") ? [
+      // The canvas of an element.
+      ['s=i.getContext("2d"),a=Ji(e),{width:l,height:c,scale:d}=yg(e,t,n)',
+        's=i.getContext("2d",{willReadFrequently:!onGpu(e)}),a=Ji(e),{width:l,height:c,scale:d}=yg(e,t,rasterZoom(e,n,o))'],
+      // Reuse it while a zoom step would give the same canvas.
+      ["s=i&&i.zoomValue!==r.value&&!o?.shouldCacheIgnoreZoom,",
+        "s=i&&i.zoomValue!==r.value&&!o?.shouldCacheIgnoreZoom&&i.scale!==yg(e,t,rasterZoom(e,r,n)).scale,"],
+      // Smooth an enlarged canvas. Only one at the exact size may be copied pixel by pixel.
+      ["if(!s?.shouldCacheIgnoreZoom&&(!e.angle", "if(!s?.shouldCacheIgnoreZoom&&l.scale===s.zoom.value&&(!e.angle"],
+      // The canvas of an export.
+      ["{canvas:f,scale:h=1}=a(p,E)", "{canvas:f,scale:h=1}=softwareCanvas(a(p,E))"],
+    ] : [
+      ['const context = canvas.getContext("2d");\n  const padding = getCanvasPadding(element);',
+        'const context = canvas.getContext("2d", { willReadFrequently: !onGpu(element) });\n  const padding = getCanvasPadding(element);'],
+      ["cappedElementCanvasSize(\n    element,\n    elementsMap,\n    zoom\n  )",
+        "cappedElementCanvasSize(element, elementsMap, rasterZoom(element, zoom, renderConfig))"],
+      ["prevElementWithCanvas.zoomValue !== zoom.value && !appState?.shouldCacheIgnoreZoom;",
+        "prevElementWithCanvas.zoomValue !== zoom.value && !appState?.shouldCacheIgnoreZoom && " +
+        "prevElementWithCanvas.scale !== cappedElementCanvasSize(element, elementsMap, rasterZoom(element, zoom, renderConfig)).scale;"],
+      ["!appState?.shouldCacheIgnoreZoom && // angle is 0",
+        "!appState?.shouldCacheIgnoreZoom && elementWithCanvas.scale === appState.zoom.value && // angle is 0"],
+      ["const { canvas, scale = 1 } = createCanvas(width, height);",
+        "const { canvas, scale = 1 } = softwareCanvas(createCanvas(width, height));"],
+    ];
+    for (const [before, after] of edits) {
+      if (source.split(before).length !== 2) throw new Error(`Check the canvas hooks against the Excalidraw renderer: ${before}`);
+      source = source.replace(before, () => after);
+    }
+    const helpers = path.resolve(currentDir, "src/features/editor/lib/shape-raster.ts").replaceAll("\\", "/");
+    return `import { onGpu, rasterZoom, softwareCanvas } from ${JSON.stringify(helpers)};\n${source}`;
+  },
+};
+
 // https://vitejs.dev/config/
 export default defineConfig({
   base,
@@ -73,8 +119,8 @@ export default defineConfig({
       "@": path.resolve(currentDir, "src"),
     },
   },
-  plugins: [trackedText, react(), tailwindcss(), localEditorFonts],
-  optimizeDeps: { rolldownOptions: { plugins: [trackedText] } },
+  plugins: [trackedText, canvasRaster, react(), tailwindcss(), localEditorFonts],
+  optimizeDeps: { rolldownOptions: { plugins: [trackedText, canvasRaster] } },
   test: {
     environment: "happy-dom",
     include: ["test/**/*.test.ts", "test/**/*.test.tsx"],

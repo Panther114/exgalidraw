@@ -192,7 +192,7 @@ Three editor components under `features/editor/components/`:
 | `packages/local/entrypoints/background.ts` | Extension hub; all message routing. |
 | `packages/local/entrypoints/excalidraw.content.ts` | `.excalidraw` detection + button injection. |
 | `packages/local/entrypoints/crop.ts` | Select-area screenshot logic. |
-| `packages/page/vite.config.mts` | CSP globals, `@` alias, Vitest config. |
+| `packages/page/vite.config.mts` | CSP globals, `@` alias, Vitest config, and the build-time hooks into the Excalidraw renderer: `trackedText` (change marks) and `canvasRaster` (shape canvases in software, because rough outlines crash the GPU process of Edge on some Intel GPUs; large images are painted once at their own resolution). |
 | `packages/page/src/features/editor/utils/indexdb.ts` | `excali` DB schema (v5) + gallery CRUD. |
 | `packages/page/src/features/editor/components/local-editor.tsx` | Main editor UI + save pipeline. |
 | `packages/page/src/features/gallery/store/gallery-atoms.ts` | Gallery Jotai state. |

@@ -26,6 +26,7 @@ import { useTranslation } from "react-i18next";
 import type { RoomEntry } from "collab-core";
 import { fileIdFor, parseInvite } from "collab-core";
 import { Button } from "@/components/ui/button";
+import { useCanvasRestore } from "@/features/editor/hooks/use-canvas-restore";
 import { useEditorTheme } from "@/features/editor/hooks/use-editor-theme";
 import Excalidraw from "@/features/editor/lib/excalidraw";
 import { getRoom } from "@/features/editor/utils/indexdb";
@@ -182,6 +183,7 @@ interface RoomSessionProps {
 function RoomSession({ lang, shareId, server, room, wsFactory }: RoomSessionProps) {
   const [t] = useTranslation();
   const [excalidrawAPI, setExcalidrawAPI] = useState<ExcalidrawImperativeAPI | null>(null);
+  useCanvasRestore(excalidrawAPI);
   const { theme, handleThemeChange } = useEditorTheme();
   // 055 presence label mode — shared with the feed/chrome; the session hook
   // omits `username` from the collaborators map in quiet mode.
