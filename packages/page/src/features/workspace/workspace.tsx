@@ -12,7 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { runBackup } from "./auto-backup";
 import { BOARDS_SIDEBAR, CanvasEditor, type CanvasHandle } from "./canvas-editor";
-import { BOARD_SORTS, BoardsPanel, createBoardEdits, InlineName, type BoardSort } from "./boards-panel";
+import { BOARD_SORTS, BoardsPanel, createBoardEdits, InlineName, moveInOrder, type BoardSort, type BoardTarget } from "./boards-panel";
 import { CODE_FONT_STACK } from "./code-block";
 import { WorkspaceDialog } from "./dialog";
 import { BoardErrorBoundary } from "./error-boundary";
@@ -135,6 +135,10 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
     const saved = localStorage.getItem(SORT_KEY);
     return saved && Object.hasOwn(BOARD_SORTS, saved) ? saved as BoardSort : "edited";
   });
+  const changeSort = (value: BoardSort) => {
+    setSort(value);
+    try { localStorage.setItem(SORT_KEY, value); } catch { /* Preference only. */ }
+  };
   const [picked, setPicked] = useState<ReadonlySet<string>>();
   const boardsScroll = useRef(0);
   const [blocked, setBlocked] = useState(false);
@@ -236,7 +240,7 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
         if (request !== generation) return;
         const current = canvas.current;
         if (!current || (stored && (stored.revision ?? 0) <= current.revision())) return;
-        if (busy.current || current.busy() || document.querySelector(
+        if (busy.current || current.busy() || !current.api() || document.querySelector(
           ".exgalidraw-workspace :active, .canvas-host input:focus, .canvas-host [role=menu], dialog[open]",
         )) {
           timer = setTimeout(apply, 500);
@@ -247,11 +251,8 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
           if (drawings.length) retryLoad((value) => value + 1);
           return;
         }
-        const view = current.api()?.getAppState();
-        const state = JSON.parse(stored.appState);
-        if (view) Object.assign(state, { zoom: view.zoom, scrollX: view.scrollX, scrollY: view.scrollY });
-        setActive({ ...stored, appState: JSON.stringify(state) });
-        setInstance((value) => value + 1);
+        // Opening the board again would blank it until its images are decoded.
+        current.show(stored);
       };
       apply();
     };
@@ -414,6 +415,16 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
     await refresh();
   });
 
+  /** Moves a board in the list. The order on screen becomes the manual order. */
+  const moveBoard = (id: string, target: BoardTarget) => {
+    const moved = moveInOrder(boards.map((board) => ({ ...board, ...edits.of(board) })), sort, id, target);
+    const places = new Map(moved.map((board, order) => [board.id, { order, pinned: board.pinned }]));
+    // Shown at once: a dropped row must not jump back while the order is written.
+    setBoards((current) => current.map((board) => ({ ...board, ...places.get(board.id) })));
+    changeSort("manual");
+    organize([...places.keys()], (board) => places.get(board.id) ?? {});
+  };
+
   const removeCollection = (collection: Collection) => setConfirm({
     title: "Delete collection",
     message: `The collection “${collection.name}” will be removed. Its boards are kept.`,
@@ -565,10 +576,7 @@ export default function Workspace({ codeFont = CODE_FONT_STACK }: { codeFont?: s
             search={search} setSearch={setSearch} collectionId={collectionId} selectCollection={selectCollection}
             refresh={() => void flush().then(refresh).catch((error) => toast.error(describeError(error)))}
             open={openBoard} create={addBoard} rename={renameBoard} duplicate={duplicateBoard} remove={removeBoards}
-            sort={sort} setSort={(value) => {
-              setSort(value);
-              try { localStorage.setItem(SORT_KEY, value); } catch { /* Preference only. */ }
-            }}
+            sort={sort} setSort={changeSort} move={moveBoard}
             scroll={boardsScroll} picked={picked} setPicked={setPicked}
             setPinned={(ids, pinned) => organize(ids, () => ({ pinned }))}
             setMembership={(ids, id, enabled) => organize(ids, ({ collectionIds }) => ({

@@ -4,7 +4,7 @@ import type { DrawingMetadata } from "@/features/editor/utils/indexdb";
 import { getLocalStorage } from "@/features/editor/utils/local";
 import { slideKeyTarget } from "@/features/editor/components/slide-navigation";
 import { expiredBackups } from "@/features/workspace/auto-backup";
-import { searchExcerpt, sortBoards } from "@/features/workspace/boards-panel";
+import { moveInOrder, searchExcerpt, shortTime, sortBoards } from "@/features/workspace/boards-panel";
 import { moveAnnotations, newAnnotation } from "@/features/workspace/code-annotations";
 import { codeTokens, languages, parseFence, printable, resolveLanguage, type CodeBlock } from "@/features/workspace/code-block";
 import { toggleComment } from "@/features/workspace/code-editor";
@@ -127,6 +127,27 @@ describe("boards", () => {
     expect(sortBoards(boards, "edited").map(({ id }) => id)).toEqual(["z", "b10", "b9"]);
     expect(sortBoards(boards, "name").map(({ id }) => id)).toEqual(["z", "b9", "b10"]);
     expect(sortBoards(boards, "created").map(({ id }) => id)).toEqual(["z", "b9", "b10"]);
+  });
+  test("moving a board turns the order on screen into the manual order", () => {
+    const boards = [board("a", { updatedAt: 9, pinned: true }), board("b", { updatedAt: 8 }), board("c", { updatedAt: 7 }), board("d", { updatedAt: 6 })];
+    const show = (moved: DrawingMetadata[]) => moved.map(({ id, pinned }) => id + (pinned ? "*" : "")).join(" ");
+    expect(show(moveInOrder(boards, "edited", "d", { before: "b" }))).toBe("a* d b c");
+    expect(show(moveInOrder(boards, "edited", "b", { after: "d" }))).toBe("a* c d b");
+    // Pinned boards stay together, so crossing the border changes the pin.
+    expect(show(moveInOrder(boards, "edited", "c", { before: "a" }))).toBe("c* a* b d");
+    expect(show(moveInOrder(boards, "edited", "a", { after: "c" }))).toBe("b c a d");
+    expect(show(moveInOrder(boards, "edited", "c", { after: "a" }))).toBe("a* c b d");
+    // The target disappeared in another window.
+    expect(show(moveInOrder(boards, "edited", "c", { after: "gone" }))).toBe("a* b c d");
+    const saved = moveInOrder(boards, "edited", "d", { before: "b" }).map((item, order) => ({ ...item, order, updatedAt: 0 }));
+    expect(show(sortBoards([...saved, board("new", { createdAt: 1 })].reverse(), "manual"))).toBe("a* new d b c");
+  });
+  test("edit times fit a narrow column", () => {
+    const now = Date.UTC(2026, 11, 27, 12);
+    expect(shortTime(now - 5_000, now)).toBe("just now");
+    expect(shortTime(now + 5_000, now)).toBe("just now");
+    expect(shortTime(now - 90 * 60_000, now)).toMatch(/^1\s?hr?\.? ago$/);
+    expect(shortTime(now - 9 * 86_400_000, now)).toBe("Dec 18");
   });
   test("excerpts show text around terms that the name does not contain", () => {
     expect(searchExcerpt("Plan", "plan only", ["plan"])).toBeUndefined();

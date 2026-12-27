@@ -163,6 +163,8 @@ export interface Drawing {
   revision?: number;
   searchText?: string;
   pinned?: boolean;
+  /** Position in the manual order of the board list. */
+  order?: number;
 }
 
 type CanvasContent = Pick<Drawing, "elements" | "appState" | "files" | "searchText">;
@@ -346,6 +348,7 @@ export interface DrawingMetadata {
   updatedAt: number;
   searchText?: string;
   pinned?: boolean;
+  order?: number;
 }
 
 export interface Collection {
@@ -389,6 +392,7 @@ export async function getDrawings(collectionId?: string): Promise<DrawingMetadat
       updatedAt: drawing.updatedAt,
       searchText: drawing.searchText,
       pinned: drawing.pinned,
+      order: drawing.order,
     });
     cursor = await cursor.continue();
   }
@@ -416,7 +420,8 @@ export async function updateDrawing(id: string, { files, ...updates }: Partial<D
 
 /** Changes how boards are organized. Their edit times and revisions stay as they are. */
 export async function organizeBoards(
-  ids: string[], change: (board: Pick<Drawing, "collectionIds" | "pinned">) => Partial<Pick<Drawing, "collectionIds" | "pinned">>,
+  ids: string[],
+  change: (board: Pick<Drawing, "id" | "collectionIds" | "pinned" | "order">) => Partial<Pick<Drawing, "collectionIds" | "pinned" | "order">>,
 ): Promise<void> {
   const tx = (await initDB()).transaction(DRAWINGS_STORE, "readwrite");
   await Promise.all(ids.map(async (id) => {

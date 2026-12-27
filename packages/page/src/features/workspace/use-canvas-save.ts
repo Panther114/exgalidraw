@@ -137,6 +137,11 @@ export function useCanvasSave(drawing: Drawing, onSaved: (record: DrawingMetadat
   }, [drawing.id, flush, flushAll]);
 
   const prime = useCallback((...snapshot: Snapshot) => { lastSaved.current = canvasContent(...snapshot); }, []);
-  return { queue, prime, flush: flushAll, collect, pending: () => latest.current,
+  /** Continues from a version that another window saved. The caller has checked that nothing is pending here. */
+  const adopt = useCallback((stored: Drawing) => {
+    revision.current = stored.revision ?? 0;
+    lastSaved.current = stored;
+  }, []);
+  return { queue, prime, adopt, flush: flushAll, collect, pending: () => latest.current,
     revision: () => revision.current, busy: () => !!(latest.current || active.current) };
 }

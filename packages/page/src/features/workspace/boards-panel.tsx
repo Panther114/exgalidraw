@@ -4,14 +4,29 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { atom, createStore, useAtomValue } from "jotai";
+import { DndContext, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
-  IconCheck, IconCopy, IconDots, IconFileImport, IconFolder, IconListCheck, IconPencil, IconPin, IconPinnedOff, IconPlus,
+  IconArrowDown, IconArrowUp, IconCheck, IconCopy, IconDots, IconFileImport, IconFolder, IconGripVertical, IconListCheck, IconPencil, IconPin, IconPinnedOff, IconPlus,
   IconSearch, IconTrash, IconX,
 } from "@tabler/icons-react";
 import type { Collection, DrawingMetadata } from "../editor/utils/indexdb";
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const absolute = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+
+const short = new Intl.RelativeTimeFormat("en", { numeric: "always", style: "narrow" });
+const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+
+/** Edit time for the narrow column of the board list. */
+export function shortTime(time: number, now = Date.now()) {
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return short.format(-minutes, "minute");
+  if (minutes < 24 * 60) return short.format(-Math.floor(minutes / 60), "hour");
+  if (minutes < 7 * 24 * 60) return short.format(-Math.floor(minutes / 60 / 24), "day");
+  return shortDate.format(time);
+}
 
 export function editedLabel(time: number, now = Date.now()) {
   const seconds = Math.round((time - now) / 1000);
@@ -33,7 +48,8 @@ clockAtom.onMount = (setNow) => {
 };
 
 function EditedTime({ time }: { time: number }) {
-  return <small>{editedLabel(time, useAtomValue(clockAtom))}</small>;
+  const now = useAtomValue(clockAtom);
+  return <small title={editedLabel(time, now)}><span className="sr-only">Edited </span>{shortTime(time, now)}</small>;
 }
 
 /** Inline text field used for renaming boards and naming collections. */
@@ -94,7 +110,7 @@ function Menu({ anchor, close, children }: { anchor: HTMLElement; close: () => v
   }, [anchor, close]);
   useEffect(() => { menu.current?.querySelector<HTMLElement>("button, input")?.focus(); }, []);
   const onArrow = (event: ReactKeyboardEvent) => {
-    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("button") ?? []);
+    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []);
     const current = items.indexOf(document.activeElement as HTMLElement);
     const next = event.key === "ArrowDown" ? (current + 1) % items.length
       : event.key === "ArrowUp" ? (current - 1 + items.length) % items.length
@@ -119,6 +135,10 @@ export function createBoardEdits() {
     saved({ id, updatedAt, searchText }: DrawingMetadata) {
       store.set(editsAtom, (edits) => new Map(edits).set(id, { updatedAt, searchText }));
     },
+    of: ({ id, updatedAt }: DrawingMetadata) => {
+      const edit = store.get(editsAtom).get(id);
+      return edit && edit.updatedAt >= updatedAt ? edit : undefined;
+    },
     prune(boards: DrawingMetadata[]) {
       const edits = store.get(editsAtom);
       if (!edits.size) return;
@@ -132,14 +152,36 @@ export function createBoardEdits() {
   };
 }
 
-export const BOARD_SORTS = { edited: "Last edited", name: "Name", created: "Date created" } as const;
+export const BOARD_SORTS = { edited: "Last edited", name: "Name", created: "Date created", manual: "Manual order" } as const;
 export type BoardSort = keyof typeof BOARD_SORTS;
 const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /** Pinned boards first, then the chosen order. */
 export function sortBoards(boards: DrawingMetadata[], sort: BoardSort) {
   return [...boards].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) ||
-    (sort === "name" ? byName.compare(a.name, b.name) : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt));
+    (sort === "name" ? byName.compare(a.name, b.name) : sort === "created" ? b.createdAt - a.createdAt
+      // Boards added after the last move come first, the newest on top.
+      : sort === "manual" ? (a.order ?? -1) - (b.order ?? -1) || b.createdAt - a.createdAt
+        : b.updatedAt - a.updatedAt));
+}
+
+/** The place of a moved board: next to a board that is on screen. Others may be hidden by a search or collection. */
+export type BoardTarget = { before: string } | { after: string };
+
+/**
+ * All boards in their new order. Pinned boards stay together at the top, so a
+ * board dropped among them is pinned, and a pinned one dropped below the others is not.
+ */
+export function moveInOrder(boards: DrawingMetadata[], sort: BoardSort, id: string, target: BoardTarget) {
+  const sorted = sortBoards(boards, sort);
+  const moved = sorted.find((board) => board.id === id);
+  const rest = sorted.filter((board) => board !== moved);
+  const next = "before" in target ? rest.findIndex((board) => board.id === target.before)
+    : rest.findIndex((board) => board.id === target.after) + 1;
+  if (!moved || next < 0 || ("after" in target && next === 0)) return sorted;
+  const pinned = rest.slice(0, next).some((board) => !board.pinned) ? false
+    : rest.slice(next).some((board) => board.pinned) ? true : moved.pinned;
+  return rest.toSpliced(next, 0, { ...moved, pinned });
 }
 
 const termPattern = (terms: string[]) =>
@@ -180,6 +222,7 @@ export type BoardsPanelProps = {
   setMembership: (ids: string[], collectionId: string, enabled: boolean) => void;
   sort: BoardSort;
   setSort: (sort: BoardSort) => void;
+  move: (id: string, target: BoardTarget) => void;
   /** Scroll position of the list, kept while the editor is replaced by another board. */
   scroll: RefObject<number>;
   /** Boards ticked for a joint action, or undefined outside selection mode. */
@@ -211,6 +254,19 @@ export function BoardsPanel(props: BoardsPanelProps) {
     const text = `${board.name} ${board.searchText ?? ""}`.toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   }), props.sort), [boards, collectionId, terms, props.sort]);
+
+  // A short press or click still opens the board. Touch scrolls unless the finger rests first.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 6 } }),
+  );
+  /** Moves a board to the place of another one in the visible list. */
+  const moveTo = (id: string, to: number) => {
+    const from = filtered.findIndex((board) => board.id === id);
+    const target = filtered[to];
+    if (from >= 0 && target && to !== from) props.move(id, to < from ? { before: target.id } : { after: target.id });
+  };
+  const step = (id: string, offset: number) => moveTo(id, filtered.findIndex((board) => board.id === id) + offset);
 
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = props.scroll.current; }, [props.scroll]);
@@ -299,7 +355,12 @@ export function BoardsPanel(props: BoardsPanelProps) {
     </div>
 
     <ul ref={list} className="boards-list" aria-label="Boards" onScroll={(event) => { props.scroll.current = event.currentTarget.scrollTop; }}>
-      {filtered.map((board) => <li key={board.id} className="boards-item" data-active={board.id === activeId}>
+      <DndContext sensors={sensors} modifiers={[({ transform }) => ({ ...transform, x: 0 })]}
+        onDragStart={cancelPending}
+        onDragEnd={({ active, over }) => { if (over) moveTo(String(active.id), filtered.findIndex((board) => board.id === over.id)); }}>
+      <SortableContext items={filtered.map((board) => board.id)} strategy={verticalListSortingStrategy}>
+      {filtered.map((board) => <Row key={board.id} id={board.id} active={board.id === activeId}
+        fixed={!!picked || renaming === board.id} step={(offset) => step(board.id, offset)}>
         {renaming === board.id
           ? <div className="boards-open">
               <Thumbnail board={board} />
@@ -311,7 +372,7 @@ export function BoardsPanel(props: BoardsPanelProps) {
             </div>
           : <button type="button" className="boards-open" aria-current={!picked && board.id === activeId ? "page" : undefined}
               role={picked ? "checkbox" : undefined} aria-checked={picked ? picked.has(board.id) : undefined}
-              title={picked ? undefined : "Open board. Double-click the name to rename."}
+              title={picked ? undefined : `${board.name}\nDouble-click the name to rename. Drag to move, or press Alt+↑ or Alt+↓.`}
               onClick={(event) => {
                 if (picked) return pick(board.id, event.shiftKey);
                 cancelPending();
@@ -339,7 +400,9 @@ export function BoardsPanel(props: BoardsPanelProps) {
           onClick={(event) => setMenu(menu?.board.id === board.id ? undefined : { board, anchor: event.currentTarget })}>
           <IconDots size={16} />
         </button>}
-      </li>)}
+      </Row>)}
+      </SortableContext>
+      </DndContext>
     </ul>
     {!filtered.length && <p className="boards-empty">
       {boards.length ? "No boards match the current search or collection." : "No boards yet."}
@@ -385,6 +448,14 @@ export function BoardsPanel(props: BoardsPanelProps) {
         {menu.board.pinned ? <IconPinnedOff size={16} aria-hidden /> : <IconPin size={16} aria-hidden />}
         {menu.board.pinned ? "Unpin" : "Pin to top"}
       </button>
+      <button type="button" role="menuitem" disabled={filtered[0]?.id === menu.board.id}
+        onClick={() => { setMenu(undefined); step(menu.board.id, -1); }}>
+        <IconArrowUp size={16} aria-hidden /> Move up
+      </button>
+      <button type="button" role="menuitem" disabled={filtered.at(-1)?.id === menu.board.id}
+        onClick={() => { setMenu(undefined); step(menu.board.id, 1); }}>
+        <IconArrowDown size={16} aria-hidden /> Move down
+      </button>
       <button type="button" role="menuitem" onClick={() => { setMenu(undefined); props.duplicate(menu.board.id); }}>
         <IconCopy size={16} aria-hidden /> Duplicate
       </button>
@@ -421,6 +492,23 @@ export function BoardsPanel(props: BoardsPanelProps) {
       </button>
     </Menu>}
   </div>;
+}
+
+function Row({ id, active, fixed, step, children }: {
+  id: string; active: boolean; fixed: boolean; step: (offset: number) => void; children: ReactNode;
+}) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id, disabled: fixed });
+  return <li ref={setNodeRef} className="boards-item" data-active={active} data-dragging={isDragging} {...listeners}
+    style={{ transform: transform ? `translateY(${transform.y}px)` : undefined, transition }}
+    onKeyDown={(event) => {
+      if (fixed || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      step(event.key === "ArrowUp" ? -1 : 1);
+    }}>
+    {!fixed && <IconGripVertical size={14} className="boards-grip" aria-hidden />}
+    {children}
+  </li>;
 }
 
 function Excerpt({ board, terms }: { board: DrawingMetadata; terms: string[] }) {

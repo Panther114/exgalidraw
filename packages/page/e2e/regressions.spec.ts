@@ -168,7 +168,7 @@ test("a name is renamed by double-click without opening the board, and the list 
   await page.keyboard.press("Enter");
   await expect(boardName(page)).toHaveText("Board 25");
   const before = await list.evaluate((element) => element.scrollTop);
-  expect(before).toBeGreaterThan(300);
+  expect(before).toBeGreaterThan(150);
   await page.getByRole("button", { name: /^Renamed/ }).locator("strong").click();
   await expect(boardName(page)).toHaveText("Renamed");
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeCloseTo(before, -1);
@@ -328,6 +328,54 @@ test("tool defaults, including a stroke width in pixels, survive reloads and rea
   const [drawn] = (await stored(page, "Untitled canvas 2")).elements;
   expect(drawn.strokeStyle).toBe("dashed");
   expect(drawn.strokeWidth).not.toBe(7.5);
+});
+
+test("boards are moved by dragging, by keyboard and from the menu, and the order lasts", async ({ page }) => {
+  await start(page);
+  for (const name of ["C", "B", "A"]) await open(page, name, []);
+  await boardsPanel(page);
+  const names = () => boards(page).locator("strong").allInnerTexts();
+  await expect.poll(names).toEqual(["A", "B", "C", "Untitled canvas"]);
+  const drag = async (from: number, to: number) => {
+    const [start, end] = await Promise.all([from, to].map((index) => boards(page).nth(index).boundingBox()));
+    await page.mouse.move(start!.x + 80, start!.y + start!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(start!.x + 80, start!.y + start!.height / 2 + Math.sign(to - from) * 10);
+    await page.mouse.move(end!.x + 80, end!.y + end!.height / 2, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag(2, 0);
+  await expect.poll(names).toEqual(["C", "A", "B", "Untitled canvas"]);
+  await expect(page.getByLabel("Sort boards")).toHaveValue("manual");
+  // The drop is not a click that opens the board.
+  await expect(boardName(page)).toHaveText("A");
+  await drag(0, 2);
+  await expect.poll(names).toEqual(["A", "B", "C", "Untitled canvas"]);
+
+  await boards(page).nth(1).locator(".boards-open").press("Alt+ArrowUp");
+  await expect.poll(names).toEqual(["B", "A", "C", "Untitled canvas"]);
+  await expect(boards(page).nth(0).locator(".boards-open")).toBeFocused();
+  await page.getByRole("button", { name: "Options for C" }).click();
+  await page.getByRole("menuitem", { name: "Move down" }).click();
+  await expect.poll(names).toEqual(["B", "A", "Untitled canvas", "C"]);
+  // A compact row holds the name and the time on one line.
+  expect((await boards(page).nth(0).boundingBox())!.height).toBeLessThan(38);
+
+  await expect.poll(() => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open("excali");
+      request.onsuccess = () => resolve(request.result);
+    });
+    const all = await new Promise<any[]>((resolve) => {
+      const request = db.transaction("drawings").objectStore("drawings").getAll();
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    return all.sort((a, b) => a.order - b.order).map((board) => board.name);
+  })).toEqual(["B", "A", "Untitled canvas", "C"]);
+  await page.reload();
+  await boardsPanel(page);
+  await expect.poll(names).toEqual(["B", "A", "Untitled canvas", "C"]);
 });
 
 test("panning in one window leaves the other window alone", async ({ page, context }) => {

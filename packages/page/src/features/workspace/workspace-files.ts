@@ -303,6 +303,7 @@ export async function importBackup(file: File): Promise<{ entries: File[] } | { 
       thumbnail: typeof drawing.thumbnail === "string" ? drawing.thumbnail : "",
       collectionIds: drawing.collectionIds.flatMap((id) => ids.get(id) ?? []),
       ...(drawing.pinned === true ? { pinned: true } : {}),
+      ...(typeof drawing.order === "number" ? { order: drawing.order } : {}),
     };
   });
   const fonts: FontConfig = { ...(await getFontConfig() ?? { handwriting: null, normal: null, code: null }) };

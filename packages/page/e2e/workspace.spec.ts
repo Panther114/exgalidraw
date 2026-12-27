@@ -271,28 +271,28 @@ test("Ctrl+wheel zooms the canvas without scaling the window", async ({ page, co
   expect(await scale()).toEqual(original);
 });
 
-test("refreshes a saved scene in another open window and preserves subsequent edits", async ({ page, context }) => {
+test("shows a saved scene in another open window without rebuilding its editor, and preserves subsequent edits", async ({ page, context }) => {
   await page.goto("./");
   await page.getByTestId("main-menu-trigger").waitFor();
   const other = await context.newPage();
   await other.goto("./");
   await other.getByTestId("main-menu-trigger").waitFor();
-  const firstCanvas = await other.locator(".canvas-host").elementHandle();
+  for (const window of [page, other]) await window.locator(".canvas-host").evaluate((element) => { element.id = "same-instance"; });
+  const text = async (window: Page) =>
+    JSON.parse((await download(window, "Excalidraw drawing")).toString()).elements[0]?.originalText;
   await writeText(page, "From web");
-  await firstCanvas.waitForElementState("hidden", { timeout: 8000 });
-  const received = JSON.parse((await download(other, "Excalidraw drawing")).toString());
-  expect(received.elements[0]?.originalText).toBe("From web");
-  const secondCanvas = await page.locator(".canvas-host").elementHandle();
+  await expect.poll(() => text(other), { timeout: 15_000 }).toBe("From web");
   await other.mouse.dblclick(425, 290);
   await other.locator(".excalidraw-wysiwyg").fill("From desktop");
   await other.keyboard.press("Escape");
-  await secondCanvas.waitForElementState("hidden", { timeout: 8000 });
-  const updated = JSON.parse((await download(page, "Excalidraw drawing")).toString());
-  expect(updated.elements[0]?.originalText).toBe("From desktop");
+  await expect.poll(() => text(page), { timeout: 15_000 }).toBe("From desktop");
+  for (const window of [page, other]) await expect(window.locator("#same-instance")).toHaveCount(1);
 });
 
 test("offers recovery when two windows edit the same board", async ({ page, context }) => {
   await page.goto("./");
+  // Text measured before its font has loaded gets a new width in the other window, which is one more edit.
+  await expect.poll(() => page.evaluate(async () => (await document.fonts.load("20px Excalifont", "First")).length), { timeout: 15_000 }).toBeGreaterThan(0);
   await writeText(page, "First saved edit");
   const first = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(first.elements[0].originalText).toBe("First saved edit");

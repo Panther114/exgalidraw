@@ -329,32 +329,40 @@
 
 .excalidraw .boards-list {
   list-style: none; margin: 0 -.75rem; padding: 0 .5rem; flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 2px;
+  display: flex; flex-direction: column; gap: 1px;
 }
-.excalidraw .boards-item { position: relative; display: flex; align-items: center; border-radius: var(--border-radius-lg); }
+.excalidraw .boards-item { position: relative; display: flex; flex: none; align-items: center; border-radius: var(--border-radius-lg); }
+.excalidraw .boards-item[data-dragging=true] {
+  z-index: 1; background: var(--island-bg-color); box-shadow: var(--shadow-island); opacity: .95;
+}
+.excalidraw .boards-item[data-dragging=true] * { cursor: grabbing; }
+.excalidraw .boards-grip {
+  position: absolute; left: .0625rem; color: var(--color-gray-60, #6b6b75); opacity: .35; pointer-events: none;
+}
+.excalidraw .boards-item:hover .boards-grip { opacity: 1; }
 .excalidraw .boards-item:hover { background: var(--button-hover-bg); }
 .excalidraw .boards-item[data-active=true] { background: var(--color-primary-light); }
 .excalidraw .boards-open {
-  display: flex; align-items: center; gap: .75rem; flex: 1; min-width: 0; padding: .375rem .5rem; box-sizing: border-box;
+  display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; padding: .1875rem .25rem .1875rem 1rem; box-sizing: border-box;
   border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; border-radius: var(--border-radius-lg);
   font-family: var(--ui-font);
 }
 .excalidraw .boards-open:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .excalidraw .boards-thumb {
-  flex: none; display: grid; place-items: center; width: 4.5rem; height: 3rem; overflow: hidden;
-  border-radius: .375rem; background: #fff; box-shadow: 0 0 0 1px var(--default-border-color);
+  flex: none; display: grid; place-items: center; width: 2.625rem; height: 1.75rem; overflow: hidden;
+  border-radius: .25rem; background: #fff; box-shadow: 0 0 0 1px var(--default-border-color);
 }
 .excalidraw .boards-thumb img { width: 100%; height: 100%; object-fit: contain; }
 .excalidraw.theme--dark .boards-thumb { background: #121212; }
 .excalidraw.theme--dark .boards-thumb img { filter: invert(93%) hue-rotate(180deg); }
 .excalidraw .boards-thumb-empty {
-  font: 400 1.375rem Excalifont, Virgil, cursive; color: var(--color-primary);
+  font: 400 1rem Excalifont, Virgil, cursive; color: var(--color-primary);
 }
-.excalidraw .boards-meta { display: grid; gap: .125rem; min-width: 0; }
+.excalidraw .boards-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: .5rem; flex: 1; min-width: 0; }
 .excalidraw .boards-meta strong {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; font-weight: 600;
 }
-.excalidraw .boards-meta small { font-size: .75rem; color: var(--color-gray-60, #6b6b75); }
+.excalidraw .boards-meta small { grid-area: 1 / 2; font-size: .75rem; white-space: nowrap; color: var(--color-gray-60, #6b6b75); }
 .excalidraw.theme--dark .boards-meta small { color: var(--color-gray-40, #a0a0a8); }
 .excalidraw .boards-inline-name {
   width: 100%; min-width: 0; height: 1.625rem; padding: 0 .375rem; box-sizing: border-box; margin-left: -.375rem;
@@ -362,7 +370,7 @@
   font: 600 .875rem var(--ui-font); color: var(--color-on-surface);
 }
 .excalidraw .boards-more {
-  display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; margin-right: .25rem; padding: 0;
+  display: grid; place-items: center; flex: none; width: 1.625rem; height: 1.625rem; margin-right: .125rem; padding: 0;
   border: 0; border-radius: .5rem; background: transparent; color: var(--color-gray-60, #6b6b75); cursor: pointer;
   opacity: 0; transition: opacity .1s;
 }
@@ -389,6 +397,7 @@
   display: flex; align-items: center; gap: .625rem; height: 2rem; padding: 0 .5rem; border: 0; border-radius: var(--border-radius-md, .375rem);
   background: transparent; font: 400 .875rem var(--ui-font); color: var(--color-on-surface); text-align: left; cursor: pointer;
 }
+.excalidraw .boards-menu button:disabled { opacity: .4; cursor: default; }
 .excalidraw .boards-menu button:hover, .excalidraw .boards-menu button:focus-visible { background: var(--button-hover-bg); outline: 0; }
 .excalidraw .boards-menu button.is-danger { color: var(--color-danger-text, #db6965); }
 .excalidraw .boards-menu hr { width: 100%; height: 1px; margin: .375rem 0; border: 0; background: var(--default-border-color); }
@@ -525,7 +534,7 @@
 .excalidraw .boards-pin { margin-right: .25rem; vertical-align: -1px; color: var(--color-primary); }
 .excalidraw .boards-panel mark { background: rgb(255 212 59 / .6); color: inherit; border-radius: 2px; }
 .excalidraw .boards-excerpt {
-  font-size: .75rem; line-height: 1.35; color: var(--color-on-surface); overflow: hidden;
+  grid-column: 1 / -1; font-size: .75rem; line-height: 1.35; color: var(--color-on-surface); overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
 }
 .excalidraw .boards-bulk {

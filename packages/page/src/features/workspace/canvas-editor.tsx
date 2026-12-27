@@ -18,6 +18,7 @@ import {
 } from "@tabler/icons-react";
 import SlideNavbar from "../editor/components/slide-navbar";
 import SlideNavigation from "../editor/components/slide-navigation";
+import { useCanvasRestore } from "../editor/hooks/use-canvas-restore";
 import { useSlide } from "../editor/hooks/use-slide";
 import { useUpdateSlides } from "../editor/hooks/use-update-slides";
 import { showSlideQuickNavAtom, slideIdOrderListRef } from "../editor/store/presentation";
@@ -46,6 +47,8 @@ export interface CanvasHandle {
   flush: () => Promise<boolean>;
   api: () => ExcalidrawImperativeAPI | null;
   snapshot: () => ReturnType<typeof canvasContent> | undefined;
+  /** Shows a version saved by another window, keeping the view and the loaded images. */
+  show: (stored: Drawing) => void;
 }
 
 export const BOARDS_SIDEBAR = "boards";
@@ -241,6 +244,7 @@ export function CanvasEditor({
       cancelAnimationFrame(frame);
     };
   }, [preview]);
+  useCanvasRestore(api);
   const save = useCanvasSave(drawing, onSaved);
   const updateSlides = useUpdateSlides();
   const { slides, presentationMode, handleTogglePresentation } = useSlide(api);
@@ -329,6 +333,35 @@ export function CanvasEditor({
       const snapshot = save.pending();
       if (snapshot) return canvasContent(...snapshot);
       return api ? canvasContent(api.getSceneElements(), api.getAppState(), api.getFiles()) : undefined;
+    },
+    show: (stored) => {
+      if (!api) return;
+      save.adopt(stored);
+      // As on opening: what the editor reports next is the stored board, not an edit, and
+      // a fence that the other window left as text stays text here.
+      interacted.current = false;
+      lastChange.current = { ...lastChange.current, version: -1 };
+      const current = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+      // An element that did not change stays the same object, so its painted canvas is reused.
+      const incoming = restoreElements(JSON.parse(stored.elements), null) as ExcalidrawElement[];
+      const elements = incoming.map((element) => {
+        const shown = current.get(element.id);
+        current.delete(element.id);
+        return shown && shown.version === element.version && shown.versionNonce === element.versionNonce ? shown : element;
+      });
+      // Removed elements stay as deleted ones, at their place in the order, so that undo still finds them.
+      for (const element of current.values()) {
+        elements.push(element.isDeleted ? element : { ...element, isDeleted: true, version: element.version + 1 });
+      }
+      elements.sort((a, b) => (a.index ?? "") < (b.index ?? "") ? -1 : (a.index ?? "") > (b.index ?? "") ? 1 : 0);
+      api.updateScene({
+        elements, appState: { viewBackgroundColor: JSON.parse(stored.appState).viewBackgroundColor },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+      const loaded = api.getFiles();
+      if (elements.some((element) => !element.isDeleted && element.type === "image" && element.fileId && !loaded[element.fileId])) {
+        api.addFiles(Object.values(JSON.parse(stored.files) as BinaryFiles).filter((file) => !loaded[file.id]));
+      }
     },
   }), [api, save, editing, changing, presentationMode]);
 

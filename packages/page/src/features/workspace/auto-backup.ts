@@ -68,7 +68,7 @@ async function workspaceState() {
   const custom = await Promise.all([fonts?.handwriting, fonts?.normal, fonts?.code].map(async (font) =>
     font?.type === "custom" ? [font.family, await digest(font.data as Uint8Array<ArrayBuffer>)] : null));
   const text = JSON.stringify([
-    boards.map(({ id, updatedAt, name, pinned, collectionIds }) => [id, updatedAt, name, pinned, collectionIds]),
+    boards.map(({ id, updatedAt, name, pinned, collectionIds, order }) => [id, updatedAt, name, pinned, collectionIds, order]),
     collections, localStorage.getItem(KeyForLibraryItems), custom,
   ]);
   return digest(new TextEncoder().encode(text));
