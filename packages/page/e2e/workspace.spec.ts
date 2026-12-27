@@ -11,6 +11,12 @@ async function writeText(page: Page, source: string) {
   await page.keyboard.press("Escape");
 }
 
+/** Text drawn before its font has loaded changes its shape and width afterwards. */
+async function handwritingFont(page: Page) {
+  await expect.poll(() => page.evaluate(async () => (await document.fonts.load("20px Excalifont", "First")).length),
+    { timeout: 15_000 }).toBeGreaterThan(0);
+}
+
 async function workspaceMenu(page: Page) {
   await page.getByTestId("main-menu-trigger").click();
 }
@@ -292,7 +298,7 @@ test("shows a saved scene in another open window without rebuilding its editor, 
 test("offers recovery when two windows edit the same board", async ({ page, context }) => {
   await page.goto("./");
   // Text measured before its font has loaded gets a new width in the other window, which is one more edit.
-  await expect.poll(() => page.evaluate(async () => (await document.fonts.load("20px Excalifont", "First")).length), { timeout: 15_000 }).toBeGreaterThan(0);
+  await handwritingFont(page);
   await writeText(page, "First saved edit");
   const first = JSON.parse((await download(page, "Excalidraw drawing")).toString());
   expect(first.elements[0].originalText).toBe("First saved edit");
@@ -576,6 +582,7 @@ async function canvasMarks(page: Page) {
 
 test("tracks a revised passage across editing, export, reload and review", async ({ page }) => {
   await page.goto("./");
+  await handwritingFont(page);
   const original = "The red cat sat here.";
   const revised = "The blue cats sat here!";
   await writeText(page, original);
